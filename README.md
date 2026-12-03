@@ -414,6 +414,45 @@ POST /auth/login
 - **Own data only:** customer endpoints never take a customer id from the client. The id always comes from the token (`customer["id"]`), and services look up only that customer's records, so there is no way to name another customer's cart or account.
 - **Demo:** log in as `dev.patel@example.com` (password in [Representative Data](#representative-data)) to get a manager token for the restaurant and menu forms in `/docs`.
 
+### Every route and who may call it
+
+Audit for 8.6 (#135). Every route the API serves is listed here, and `tests/test_authorization_audit.py` checks this table against the running app: it fails if a route is missing or listed but gone, and for every row it checks the real responses.
+
+- **Anyone:** no token needed.
+- **Any signed-in account:** an active account of any role (`customer`, `manager` or `driver`), acting on its own data.
+- **A role name** (e.g. `Manager`, or `Manager or driver`): only active accounts with one of those roles.
+
+A protected route answers `401` without a valid token, and `403` for a deactivated account or a role that is not listed, before the route runs, so nothing is written. When you add a route, add its row here; the audit test then covers its `401` and `403` cases. `/docs`, `/redoc` and `/openapi.json` are public and not part of the API, so they are not listed.
+
+| Method | Path | Who may call it | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Anyone |  |
+| `GET` | `/restaurants` | Anyone |  |
+| `POST` | `/restaurants` | Manager |  |
+| `GET` | `/restaurants/{restaurant_id}` | Anyone |  |
+| `PATCH` | `/restaurants/{restaurant_id}` | Manager |  |
+| `GET` | `/restaurants/{restaurant_id}/menu` | Anyone | `include_inactive=true` also shows deactivated items. |
+| `POST` | `/restaurants/{restaurant_id}/menu` | Manager |  |
+| `GET` | `/restaurants/{restaurant_id}/menu/{item_id}` | Anyone |  |
+| `PATCH` | `/restaurants/{restaurant_id}/menu/{item_id}` | Manager |  |
+| `DELETE` | `/restaurants/{restaurant_id}/menu/{item_id}` | Manager |  |
+| `POST` | `/customers` | Anyone | Always creates a `customer`. |
+| `GET` | `/customers/me` | Any signed-in account | Own account only. |
+| `PATCH` | `/customers/me` | Any signed-in account | Own account only; `role` cannot be changed. |
+| `POST` | `/customers/me/deactivate` | Any signed-in account | Own account only. |
+| `POST` | `/auth/login` | Anyone | A deactivated account gets `403` with the correct password. |
+| `GET` | `/cart` | Any signed-in account | Own cart only. |
+| `DELETE` | `/cart` | Any signed-in account | Own cart only. |
+| `POST` | `/cart/items` | Any signed-in account | Own cart only. |
+| `PATCH` | `/cart/items/{menu_item_id}` | Any signed-in account | Own cart only. |
+| `DELETE` | `/cart/items/{menu_item_id}` | Any signed-in account | Own cart only. |
+| `POST` | `/checkout` | Any signed-in account | Own cart only. |
+| `GET` | `/orders` | Any signed-in account | Own orders only. |
+| `GET` | `/orders/{order_id}` | Any signed-in account | Own orders only; another customer's order is `404`. |
+| `GET` | `/reports/revenue-by-restaurant` | Manager | Reporting role (`REPORTING_ROLES`). |
+| `GET` | `/reports/top-items` | Manager | Reporting role (`REPORTING_ROLES`). |
+| `GET` | `/reports/orders-by-status` | Manager | Reporting role (`REPORTING_ROLES`). |
+
 ### Roles
 
 Every account has exactly one role, stored in `data/customers.json`. `POST /customers` always creates a `customer`; managers and drivers exist only as seeded accounts, and no endpoint can change a role.
@@ -576,6 +615,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_auth.py` | Login (valid, wrong password, unknown email, invalid body), tokens (expired, tampered, forged, malformed), `get_current_customer` (missing, invalid and expired tokens), and the `SECRET_KEY` setting. |
 | `tests/test_customer_update.py`, `tests/test_deactivation.py` | Profile changes, immutable/invalid fields, deactivation and invalidation of existing sessions. |
 | `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
+| `tests/test_authorization_audit.py` | Authorization audit (8.6): the README route table lists every API route exactly once, and for every row the real responses match it: `401` without a token or with an invalid one, `403` for a deactivated account and for roles not listed (no data file changes), allowed roles let through, public routes need no token, and `401`/`403` documented in OpenAPI. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
 | `tests/test_order_lifecycle.py` | Order lifecycle endpoints. 6.2: allowed manager moves, `409` for every invalid move with `orders.json` unchanged, `422` for statuses not set there, the snapshot byte-for-byte unchanged, `403` for customers, drivers and deactivated accounts, `401`, `404`, and the OpenAPI entry. 6.3: customer cancels own `placed` order, manager cancels `placed`/`preparing`, `409` from `ready` on (customer: from `preparing` on), `404` for another customer's order, `403` driver/deactivated, the cancelled order still retrievable with its snapshot. 6.4: `GET /orders/all` newest first and filtered by status, `403`/`401` for everyone but managers, a manager reads any single order, customer routes still return only the caller's orders, and reads change nothing. 6.6: every allowed move and cancel through the API after a real checkout, representative invalid moves rejected with `orders.json` unchanged, and historical integrity: after a menu price/name change, a menu-item deactivation, a restaurant rename/close and a customer address change, delivered and cancelled orders still show their original items, prices, totals and address (customer and manager views). |
