@@ -143,6 +143,7 @@ The page must be served on port `5500`, either from `localhost` or `127.0.0.1`. 
 4. Open **Cart** to update quantities, remove items or clear the cart. Item prices, line totals, subtotal and total come from API responses.
 5. Check the delivery address and click **Place order**. The confirmation shows the saved items, prices, total, address and status. **My orders** opens your order history and saved details.
 6. Refresh to restore your session and retrieve the saved data. **Sign out** removes the token from this browser tab; changing the API address also signs you out. Expired or deactivated sessions show the API's error and require signing in again.
+7. **Reports (managers only):** sign in as `dev.patel@example.com` and a **Reports** link appears in the header (`#/reports`). It shows the three [reports](#reports) as tables, each with its own empty state. Revenue is shown exactly as the API returns it (a 2-decimal string), and an API error is displayed on the page. The link is hidden for customers and drivers, and opening `#/reports` without the manager role shows a "managers only" message. The role is checked again on every sign-in, sign-out and session restore; the API also refuses reports to other roles (`403`).
 
 Only the token is retained in `sessionStorage`, keyed by API address; profiles are fetched from `/customers/me`. Passwords are not persisted. The backend enforces ownership and roles on every protected request. Use a temporary `DATA_DIR` for browser demos as shown below.
 
@@ -212,6 +213,9 @@ Source record: dataset version **1**, published April 29, 2022, inspected Novemb
 | `POST` | `/checkout` | Saves an order with item/price/address snapshots, then closes the cart (201). |
 | `GET` | `/orders` | Lists only the signed-in customer's orders, newest first. |
 | `GET` | `/orders/{order_id}` | Returns an owned order; missing and other customers' orders both return 404. |
+| `GET` | `/reports/revenue-by-restaurant` | **Manager only.** Revenue per restaurant from delivered orders, as 2-dp strings (200; 401; 403 customer, driver or deactivated). See [Reports](#reports). |
+| `GET` | `/reports/top-items` | **Manager only.** Total quantity per menu item, cancelled orders excluded (200; 401; 403). |
+| `GET` | `/reports/orders-by-status` | **Manager only.** Order count for every status, zeros included (200; 401; 403). |
 | `GET` | `/docs` | Opens FastAPI's interactive Swagger UI. |
 | `GET` | `/openapi.json` | Returns the generated OpenAPI schema. |
 
@@ -398,6 +402,7 @@ POST /auth/login
 | --- | --- | --- | --- |
 | `GET /health`, `GET /restaurants...`, `GET .../menu...`, `POST /customers`, `POST /auth/login` | Anyone | — | — |
 | `POST`/`PATCH /restaurants...`, `POST`/`PATCH`/`DELETE .../menu...` | A signed-in, active **manager** | `401` | `403` for a customer, a driver or a deactivated account |
+| `GET /reports/...` | An account with the **reporting role**: a signed-in, active **manager** (`require_reporting`) | `401` | `403` for a customer, a driver or a deactivated account |
 | `/customers/me...`, `/cart...`, `/checkout`, `/orders...` | A signed-in, active account, acting on **its own** data only | `401` | `403` if deactivated |
 
 - **Where it is enforced:** in FastAPI dependencies in `app/api/dependencies.py`. `get_current_customer` checks the token and that the account is active. `require_roles(*roles)` builds on it and also checks that the account has one of the given roles, e.g. `require_roles("manager", "driver")`; manager-only routes declare `dependencies=[Depends(require_manager)]`, where `require_manager = require_roles("manager")`. With one role the 403 reads `Only a manager can do this`; with several, `Only a manager or driver can do this`. Both run before the route body, so a refused request never reaches a service and writes nothing.
@@ -446,6 +451,7 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 | Top items | The total `quantity` per `menu_item_id` over every order **except `cancelled`** ones. An order still in progress counts, because it is real demand. The item is shown with the name from its newest snapshot. | Quantity, largest first, then `menu_item_id` ascending |
 | Orders by status | The number of orders in each status. **Every status is listed, including those with 0 orders.** | Count, largest first, then status name ascending |
 
+- **Endpoints:** `GET /reports/revenue-by-restaurant`, `GET /reports/top-items` and `GET /reports/orders-by-status` (`app/api/routes/reports.py`, response models in `app/schemas/report.py`). The whole router is protected by `require_reporting`, so a request without a token gets `401`, and a customer, driver or deactivated account gets `403`, before any order data is read. `revenue` is sent as a string with exactly 2 decimals (e.g. `"35.97"`), so no rounding happens in JSON; display it as given.
 - **Statuses:** `ORDER_STATUSES` in `app/schemas/order.py` is the one list of statuses: `placed`, `preparing`, `ready`, `out_for_delivery`, `delivered`, `cancelled`. #116 defines the transitions between them.
 - **Empty data:** with no orders, revenue and top items are empty lists and every status has a count of 0. That is not an error.
 
@@ -531,13 +537,13 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
-| `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. |
+| `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. Report endpoints (8.3): 401 without a token, 403 for customers, drivers and deactivated accounts, 200 for the manager with data and with empty data, and the OpenAPI response shapes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |
 | `tests/test_concurrency.py` | Concurrent JSON changes, unique IDs, active-cart creation and one order per cart within one server process. |
 | `tests/test_demo_scenarios.py`, `tests/test_regressions.py` | Full subsystem/demo scenarios and reproductions of the checkout/cart race fixed in PR #95; restored through the 5.8 PR. |
 | `tests/test_workflow.py` | Five-file data consistency, the seeded checkout demo, and a new customer's registration → login → browsing → cart → checkout → order retrieval. |
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
-| `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. |
+| `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, a report discarded after sign-out, and `canViewReports` for each role. |
 | `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. |
 
 **Isolated test data:** `tests/conftest.py` copies all five JSON files into a fresh temporary folder before **every** test and sets their paths in `app.core.config`. Feature tests start with empty carts/orders; the seeded workflow test explicitly restores the representative history in its temporary directory. Tests can create and update freely without changing the committed data or affecting each other. Restart tests use separate copies through `DATA_DIR`.

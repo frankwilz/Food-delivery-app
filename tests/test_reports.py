@@ -1,4 +1,5 @@
-"""Tests for 8.2 (#124) and 8.5 (#127): the report calculations in ReportService.
+"""Tests for 8.2 (#124) and 8.5 (#127), the report calculations in ReportService, and for
+8.3 (#125), the report endpoints.
 
 The orders below are written into the test's own copy of data/orders.json (see conftest.py), so
 the committed data is never touched. They cover delivered, cancelled and in-progress orders across
@@ -10,6 +11,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 
+from app.core.security import create_access_token
 from app.repositories.order_repository import OrderRepository
 from app.repositories.restaurant_repository import RestaurantRepository
 from app.schemas.order import ORDER_STATUSES
@@ -212,3 +214,123 @@ def test_reports_do_not_change_any_data_file(service, tmp_path):
     service.orders_by_status()
 
     assert data_files(tmp_path) == before
+
+
+# --- GET /reports/... (8.3, #125) ---
+
+ANA_ID, CHLOE_DEACTIVATED_ID, MANAGER_ID, DRIVER_ID = 1, 3, 4, 5
+REPORT_PATHS = ["/reports/revenue-by-restaurant", "/reports/top-items", "/reports/orders-by-status"]
+
+
+def auth(customer_id: int) -> dict:
+    return {"Authorization": f"Bearer {create_access_token(customer_id)}"}
+
+
+@pytest.fixture
+def seeded(tmp_path):
+    write_orders(tmp_path, ORDERS)
+
+
+@pytest.mark.parametrize("path", REPORT_PATHS)
+def test_reports_return_401_without_a_token(client, seeded, path):
+    response = client.get(path)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Not authenticated"}
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize("path", REPORT_PATHS)
+def test_reports_return_401_for_an_invalid_token(client, path):
+    assert client.get(path, headers={"Authorization": "Bearer not-a-token"}).status_code == 401
+
+
+@pytest.mark.parametrize("path", REPORT_PATHS)
+@pytest.mark.parametrize("account_id", [ANA_ID, DRIVER_ID], ids=["customer", "driver"])
+def test_reports_return_403_for_customers_and_drivers(client, seeded, path, account_id):
+    response = client.get(path, headers=auth(account_id))
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Only a manager can do this"}
+
+
+@pytest.mark.parametrize("path", REPORT_PATHS)
+def test_reports_return_403_for_a_deactivated_account(client, path):
+    assert client.get(path, headers=auth(CHLOE_DEACTIVATED_ID)).status_code == 403
+
+
+def test_manager_gets_revenue_by_restaurant_with_money_as_strings(client, seeded):
+    response = client.get("/reports/revenue-by-restaurant", headers=auth(MANAGER_ID))
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {"restaurant_id": 1, "restaurant_name": "Boston Pizza", "delivered_orders": 1, "revenue": "35.97"},
+        {"restaurant_id": 2, "restaurant_name": "Taco Bell", "delivered_orders": 2, "revenue": "30.30"},
+        {"restaurant_id": 3, "restaurant_name": "Okanagan Sushi", "delivered_orders": 1, "revenue": "12.50"},
+        {"restaurant_id": 4, "restaurant_name": "Lakeside Pizzeria", "delivered_orders": 1, "revenue": "12.50"},
+    ]
+
+
+def test_manager_gets_top_items(client, seeded):
+    response = client.get("/reports/top-items", headers=auth(MANAGER_ID))
+
+    assert response.status_code == 200
+    assert response.json()[:2] == [
+        {"menu_item_id": 1, "name": "Pepperoni Pizza", "restaurant_id": 1, "quantity": 3},
+        {"menu_item_id": 2, "name": "Caesar Salad Bowl", "restaurant_id": 1, "quantity": 3},
+    ]
+    assert [row["menu_item_id"] for row in response.json()] == [1, 2, 4, 5, 8, 6]
+
+
+def test_manager_gets_orders_by_status(client, seeded):
+    response = client.get("/reports/orders-by-status", headers=auth(MANAGER_ID))
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {"status": "delivered", "count": 5},
+        {"status": "cancelled", "count": 1},
+        {"status": "out_for_delivery", "count": 1},
+        {"status": "placed", "count": 1},
+        {"status": "preparing", "count": 1},
+        {"status": "ready", "count": 0},
+    ]
+
+
+def test_manager_gets_empty_reports_on_empty_data(client):
+    # conftest.py starts every test with an empty orders.json
+    headers = auth(MANAGER_ID)
+
+    assert client.get("/reports/revenue-by-restaurant", headers=headers).json() == []
+    assert client.get("/reports/top-items", headers=headers).json() == []
+    statuses = client.get("/reports/orders-by-status", headers=headers)
+    assert statuses.status_code == 200
+    assert statuses.json() == [{"status": status, "count": 0} for status in sorted(ORDER_STATUSES)]
+
+
+def test_report_endpoints_do_not_change_any_data_file(client, seeded, tmp_path):
+    before = data_files(tmp_path)
+
+    for path in REPORT_PATHS:
+        for headers in (None, auth(ANA_ID), auth(MANAGER_ID)):
+            client.get(path, headers=headers)
+
+    assert data_files(tmp_path) == before
+
+
+@pytest.mark.parametrize(
+    "path, schema",
+    [
+        ("/reports/revenue-by-restaurant", "RestaurantRevenue"),
+        ("/reports/top-items", "TopItem"),
+        ("/reports/orders-by-status", "StatusCount"),
+    ],
+)
+def test_openapi_documents_each_report(client, path, schema):
+    spec = client.get("/openapi.json").json()
+    responses = spec["paths"][path]["get"]["responses"]
+
+    assert {"200", "401", "403"} <= responses.keys()
+    assert responses["200"]["content"]["application/json"]["schema"]["items"] == {"$ref": f"#/components/schemas/{schema}"}
+    for status in ("401", "403"):
+        assert responses[status]["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/ErrorResponse"}
+    assert schema in spec["components"]["schemas"]
