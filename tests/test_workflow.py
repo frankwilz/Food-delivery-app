@@ -18,17 +18,14 @@ DATA = BASE_DIR / "data"
 
 def test_representative_data_has_valid_relationships_and_totals():
     data = load_and_check(DATA)
-    # deliveries.json starts empty: a delivery needs a `ready` order, and every committed order is
-    # still `placed`. Demo deliveries come with the M3 demo data (#140).
     for name, records in data.items():
-        if name != "deliveries":
-            assert records, f"{name}.json has no representative records"
+        assert records, f"{name}.json has no representative records"
 
 
 @pytest.fixture
 def seeded_demo(isolated_data, tmp_path):
-    """Opt into committed cart/order history; ordinary tests start with empty history."""
-    for name in ("carts.json", "orders.json"):
+    """Opt into committed cart/order/delivery history; ordinary tests start with empty history."""
+    for name in ("carts.json", "orders.json", "deliveries.json"):
         shutil.copy(DATA / name, tmp_path / name)
 
 
@@ -121,3 +118,45 @@ def test_full_customer_to_order_workflow(client):
     new_cart = client.get("/cart", headers=headers)
     assert new_cart.status_code == 200
     assert new_cart.json()["id"] != cart["id"] and new_cart.json()["items"] == []
+
+
+# What a delivery's status means for its order (7.3 keeps them in step)
+ORDER_STATUS_FOR_DELIVERY = {
+    "pending": "ready",
+    "assigned": "ready",
+    "picked_up": "out_for_delivery",
+    "delivered": "delivered",
+}
+
+
+def test_representative_deliveries_match_their_orders():
+    """9.4 (#140): every demo delivery is in step with its order, and every order that has left the
+    kitchen has a delivery, so the delivery scenarios can start from the committed data."""
+    data = load_and_check(DATA)
+    deliveries = {delivery["order_id"]: delivery for delivery in data["deliveries"].values()}
+
+    for order_id, delivery in deliveries.items():
+        assert data["orders"][order_id]["status"] == ORDER_STATUS_FOR_DELIVERY[delivery["status"]], order_id
+    for order in data["orders"].values():
+        if order["status"] in ("out_for_delivery", "delivered"):
+            assert order["id"] in deliveries, f"order {order['id']} is {order['status']} without a delivery"
+
+    statuses = {delivery["status"] for delivery in deliveries.values()}
+    assert {"pending", "picked_up", "delivered"} <= statuses
+    # The demo driver (Eli) has deliveries to show; a pending one is waiting for a driver
+    assert {delivery["driver_id"] for delivery in deliveries.values()} == {5, None}
+
+
+def test_representative_status_times_follow_the_order_lifecycle():
+    """Orders still as placed have no status change yet; every other order changed after it was placed,
+    and a delivery is never older than its order."""
+    data = load_and_check(DATA)
+    for order in data["orders"].values():
+        if order["status"] == "placed":
+            assert order.get("updated_at") is None, order["id"]
+        else:
+            assert order["updated_at"] > order["created_at"], order["id"]
+    for delivery in data["deliveries"].values():
+        order = data["orders"][delivery["order_id"]]
+        assert order["created_at"] < delivery["created_at"] <= delivery["updated_at"], delivery["id"]
+
