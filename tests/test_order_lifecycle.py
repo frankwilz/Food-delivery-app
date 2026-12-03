@@ -331,3 +331,103 @@ def test_openapi_documents_the_cancel_route():
 
     operation = app.openapi()["paths"]["/orders/{order_id}/cancel"]["post"]
     assert {"200", "401", "403", "404", "409"} <= set(operation["responses"])
+
+
+# --- 6.4 (#119): order retrieval for order management ---
+
+
+def three_orders(tmp_path) -> None:
+    write_orders(
+        tmp_path,
+        [
+            order_record(1, status=PLACED),
+            order_record(2, status=PREPARING, customer_id=BEN_ID),
+            order_record(3, status=PLACED, customer_id=BEN_ID),
+        ],
+    )
+
+
+def test_manager_lists_every_order_newest_first(client, tmp_path):
+    three_orders(tmp_path)
+    response = client.get("/orders/all", headers=MANAGER)
+    assert response.status_code == 200
+    assert [order["id"] for order in response.json()] == [3, 2, 1]
+
+
+@pytest.mark.parametrize("status, ids", [(PLACED, [3, 1]), (PREPARING, [2]), (DELIVERED, [])])
+def test_manager_filters_by_status(client, tmp_path, status, ids):
+    three_orders(tmp_path)
+    response = client.get("/orders/all", params={"status": status}, headers=MANAGER)
+    assert response.status_code == 200
+    assert [order["id"] for order in response.json()] == ids
+
+
+def test_unknown_status_filter_is_422(client, tmp_path):
+    three_orders(tmp_path)
+    assert client.get("/orders/all", params={"status": "shipped"}, headers=MANAGER).status_code == 422
+
+
+def test_manager_list_is_empty_without_orders(client):
+    assert client.get("/orders/all", headers=MANAGER).json() == []
+
+
+def test_list_follows_status_changes(client, tmp_path):
+    three_orders(tmp_path)
+    client.patch("/orders/1/status", json={"status": PREPARING}, headers=MANAGER)
+    ids = [order["id"] for order in client.get("/orders/all", params={"status": PREPARING}, headers=MANAGER).json()]
+    assert ids == [2, 1]
+
+
+@pytest.mark.parametrize("headers, status", [(ANA, 403), (DRIVER, 403), (CHLOE, 403), ({}, 401)])
+def test_only_managers_list_every_order(client, tmp_path, headers, status):
+    three_orders(tmp_path)
+    assert client.get("/orders/all", headers=headers).status_code == status
+
+
+def test_manager_reads_any_single_order(client, tmp_path):
+    three_orders(tmp_path)
+    for order_id in (1, 2, 3):
+        response = client.get(f"/orders/{order_id}", headers=MANAGER)
+        assert response.status_code == 200
+        assert response.json()["id"] == order_id
+    assert client.get("/orders/99", headers=MANAGER).status_code == 404
+
+
+def test_customer_routes_still_return_only_the_callers_orders(client, tmp_path):
+    three_orders(tmp_path)
+    assert [order["id"] for order in client.get("/orders", headers=ANA).json()] == [1]
+    assert [order["id"] for order in client.get("/orders", headers=BEN).json()] == [3, 2]
+    assert client.get("/orders/2", headers=ANA).status_code == 404
+    assert client.get("/orders/1", headers=BEN).status_code == 404
+    assert client.get("/orders/1", headers=DRIVER).status_code == 404
+    # A manager's own list is still only their own orders (none)
+    assert client.get("/orders", headers=MANAGER).json() == []
+
+
+def test_reads_change_nothing(client, tmp_path):
+    three_orders(tmp_path)
+    before = orders_bytes(tmp_path)
+    client.get("/orders/all", headers=MANAGER)
+    client.get("/orders/1", headers=MANAGER)
+    assert orders_bytes(tmp_path) == before
+
+
+def test_service_list_all_and_get_for_account(service, tmp_path):
+    three_orders(tmp_path)
+    assert [order["id"] for order in service.list_all()] == [3, 2, 1]
+    assert [order["id"] for order in service.list_all(PLACED)] == [3, 1]
+    assert service.get_for_account({"id": MANAGER_ID, "role": "manager"}, 2)["id"] == 2
+    with pytest.raises(OrderNotFoundError):
+        service.get_for_account({"id": ANA_ID, "role": "customer"}, 2)
+
+
+def test_openapi_documents_the_manager_reads():
+    from app.main import app
+
+    schema = app.openapi()
+    operation = schema["paths"]["/orders/all"]["get"]
+    assert {"200", "401", "403"} <= set(operation["responses"])
+    status_param = next(param for param in operation["parameters"] if param["name"] == "status")
+    assert status_param["required"] is False
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"]["items"]["$ref"].endswith("/Order")
+    assert "manager" in schema["paths"]["/orders/{order_id}"]["get"]["description"]

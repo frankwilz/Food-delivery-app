@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, Path, Query
 
 from app.api.dependencies import (
     MANAGER_ONLY,
@@ -10,7 +10,7 @@ from app.api.dependencies import (
     require_roles,
 )
 from app.schemas.error import ErrorResponse
-from app.schemas.order import Order, OrderStatusUpdate
+from app.schemas.order import Order, OrderStatus, OrderStatusUpdate
 from app.services.order_service import OrderService
 
 router = APIRouter(tags=["orders"])
@@ -32,23 +32,45 @@ def list_orders(customer: dict = Depends(get_current_customer), service: OrderSe
     return service.list_for_customer(customer["id"])
 
 
+# Declared before /orders/{order_id}, so "all" is not read as an order id
+@router.get(
+    "/orders/all",
+    response_model=list[Order],
+    summary="List every order (manager)",
+    description=(
+        "**Manager only.** Every customer's orders, newest first, for managing the order queue. Pass "
+        "`status` to list only orders in that status, e.g. `?status=placed` for new orders. An empty list "
+        "means no order matches."
+    ),
+    responses=MANAGER_ONLY,
+    dependencies=[Depends(require_manager)],
+)
+def list_all_orders(
+    status: Annotated[OrderStatus | None, Query(description="Only orders in this status.")] = None,
+    service: OrderService = Depends(get_order_service),
+):
+    return service.list_all(status)
+
+
 @router.get(
     "/orders/{order_id}",
     response_model=Order,
-    summary="Get one of my orders",
+    summary="Get one order",
     description=(
-        "Returns one of the signed-in customer's orders. An order that does not exist and an order that "
-        "belongs to another customer both return 404. Item names, prices and the delivery address are as "
-        "they were at checkout."
+        "Returns one of the signed-in customer's orders; an order that does not exist and an order that "
+        "belongs to another customer both return 404. A **manager** can read any order. Item names, prices "
+        "and the delivery address are as they were at checkout."
     ),
-    responses={**SIGNED_IN, 404: {"model": ErrorResponse, "description": "No such order for this customer"}},
+    responses={**SIGNED_IN, 404: {"model": ErrorResponse, "description": "No such order for this account"}},
 )
 def get_order(
-    order_id: Annotated[int, Path(description="The identifier of an order belonging to the signed-in customer.")],
-    customer: dict = Depends(get_current_customer),
+    order_id: Annotated[
+        int, Path(description="The order's identifier: one of the caller's own orders, or any order for a manager.")
+    ],
+    account: dict = Depends(get_current_customer),
     service: OrderService = Depends(get_order_service),
 ):
-    return service.get_for_customer(customer["id"], order_id)
+    return service.get_for_account(account, order_id)
 
 
 ORDER_ID = Annotated[int, Path(description="The order's identifier.")]

@@ -36,6 +36,11 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def newest_first(orders: list[dict]) -> list[dict]:
+    # created_at is an ISO-8601 UTC string, so it sorts by time; the id breaks ties
+    return sorted(orders, key=lambda order: (order["created_at"], order["id"]), reverse=True)
+
+
 class OrderNotFoundError(NotFoundError):
     def __init__(self, order_id: int):
         super().__init__(f"Order {order_id} not found")
@@ -92,9 +97,20 @@ class OrderService:
 
     def list_for_customer(self, customer_id: int) -> list[dict]:
         """The customer's orders, newest first."""
-        orders = self.order_repository.get_by_customer(customer_id)
-        # created_at is an ISO-8601 UTC string, so it sorts by time; the id breaks ties
-        return sorted(orders, key=lambda order: (order["created_at"], order["id"]), reverse=True)
+        return newest_first(self.order_repository.get_by_customer(customer_id))
+
+    def list_all(self, status: str | None = None) -> list[dict]:
+        """Every customer's orders, newest first, optionally only those in one status (6.4, manager)."""
+        orders = self.order_repository.get_all()
+        if status is not None:
+            orders = [order for order in orders if order["status"] == status]
+        return newest_first(orders)
+
+    def get_for_account(self, account: dict, order_id: int) -> dict:
+        """A manager can read any order (6.4); everyone else only their own (404 otherwise)."""
+        if account["role"] == MANAGER_ROLE:
+            return self.get(order_id)
+        return self.get_for_customer(account["id"], order_id)
 
     def get_for_customer(self, customer_id: int, order_id: int) -> dict:
         """One of the customer's orders. Another customer's order is reported as not found,
