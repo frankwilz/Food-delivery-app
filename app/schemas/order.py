@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # Every order status, in lifecycle order: placed → preparing → ready → out_for_delivery → delivered,
 # with cancelled as the way out. Code refers to these names, never to the strings themselves.
@@ -47,3 +47,21 @@ class Order(BaseModel):
         )
     )
     created_at: datetime = Field(description="When the order was placed (UTC).")
+    updated_at: datetime | None = Field(
+        default=None, description="When the status last changed (UTC); null while the order is still as placed."
+    )
+
+
+# Statuses a manager sets with `PATCH /orders/{id}/status`. `cancelled` has its own endpoint
+# (`POST /orders/{id}/cancel`), and `out_for_delivery`/`delivered` belong to the delivery workflow.
+MANAGER_SET_STATUSES = (PREPARING, READY)
+
+
+class OrderStatusUpdate(BaseModel):
+    """Body of `PATCH /orders/{order_id}/status`."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"example": {"status": PREPARING}})
+
+    status: Literal[MANAGER_SET_STATUSES] = Field(
+        description="The next status: `preparing` (from `placed`) or `ready` (from `preparing`)."
+    )

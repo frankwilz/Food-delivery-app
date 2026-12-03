@@ -213,6 +213,7 @@ Source record: dataset version **1**, published April 29, 2022, inspected Novemb
 | `POST` | `/checkout` | Saves an order with item/price/address snapshots, then closes the cart (201). |
 | `GET` | `/orders` | Lists only the signed-in customer's orders, newest first. |
 | `GET` | `/orders/{order_id}` | Returns an owned order; missing and other customers' orders both return 404. |
+| `PATCH` | `/orders/{order_id}/status` | **Manager only.** Moves an order `placed` → `preparing` → `ready` (200; 401; 403 customer, driver or deactivated; 404 no such order; 409 move not allowed; 422 any other status). See [Order Lifecycle](#order-lifecycle). |
 | `GET` | `/reports/revenue-by-restaurant` | **Manager only.** Revenue per restaurant from delivered orders, as 2-dp strings (200; 401; 403 customer, driver or deactivated). See [Reports](#reports). |
 | `GET` | `/reports/top-items` | **Manager only.** Total quantity per menu item, cancelled orders excluded (200; 401; 403). |
 | `GET` | `/reports/orders-by-status` | **Manager only.** Order count for every status, zeros included (200; 401; 403). |
@@ -461,8 +462,14 @@ placed → preparing → ready → out_for_delivery → delivered
 | `cancelled` | none (final) | Kept in `orders.json` and still retrievable. |
 
 - **One place decides:** every status change must call `check_transition(current, new)`, which raises `InvalidStatusTransitionError` (`409`) for any move not in the table, including staying in the same status or leaving a final status. `allowed_next_statuses(status)` lists the moves the frontend may offer.
-- **Who may make each move** is checked by the endpoint that makes it, not by the table.
-- **Only the status changes.** Items, prices, totals and the delivery address are checkout snapshots and are never rewritten by a status change.
+- **Who may make each move** is checked by the endpoint that makes it, not by the table:
+
+| Move | Who | Endpoint |
+| --- | --- | --- |
+| `placed` → `preparing` → `ready` | Manager | `PATCH /orders/{order_id}/status` with `{"status": "preparing"}` or `{"status": "ready"}` |
+
+- **Manager status changes (6.2):** `OrderService.change_status` checks and saves under the orders lock, so two managers cannot both move the same order. A move the table does not allow returns `409` and leaves `orders.json` unchanged; a status other than `preparing` or `ready` in the body is a `422`, because cancelling and the delivery statuses have their own workflows.
+- **Only the status changes.** Items, prices, totals and the delivery address are checkout snapshots and are never rewritten by a status change. `OrderRepository.update_status` writes only `status` and `updated_at` (when the status last changed; `null` for an order still as placed).
 - **Existing data:** orders saved in M2 have status `placed`, which is still valid, so `orders.json` loads unchanged.
 
 ## Reports
@@ -561,6 +568,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
+| `tests/test_order_lifecycle.py` | Order lifecycle endpoints. 6.2: allowed manager moves, `409` for every invalid move with `orders.json` unchanged, `422` for statuses not set there, the snapshot byte-for-byte unchanged, `403` for customers, drivers and deactivated accounts, `401`, `404`, and the OpenAPI entry. |
 | `tests/test_order_statuses.py` | Order statuses and the transition table (6.1): the table covers exactly `ORDER_STATUSES`, every allowed move passes, every other move (same status, backwards, skipping a step, leaving a final status) is refused with `409`, unknown statuses are rejected, saved `placed` orders still load, every status is accepted by the `Order` model, and no status string is written anywhere else in `app/`. |
 | `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. Report endpoints (8.3): 401 without a token, 403 for customers, drivers and deactivated accounts, 200 for the manager with data and with empty data, and the OpenAPI response shapes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |

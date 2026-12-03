@@ -1,0 +1,218 @@
+"""Tests for the order lifecycle (epic 6, #115): status changes, cancelling and manager reads."""
+
+import json
+
+import pytest
+
+from app.core.security import create_access_token
+from app.repositories.order_repository import OrderRepository
+from app.schemas.order import (
+    CANCELLED,
+    DELIVERED,
+    ORDER_STATUSES,
+    OUT_FOR_DELIVERY,
+    PLACED,
+    PREPARING,
+    READY,
+    Order,
+)
+from app.services.order_service import (
+    InvalidStatusTransitionError,
+    NotAManagerStatusError,
+    OrderNotFoundError,
+    OrderService,
+)
+
+ANA_ID, BEN_ID, CHLOE_DEACTIVATED_ID, MANAGER_ID, DRIVER_ID = 1, 2, 3, 4, 5
+
+
+def auth(account_id: int) -> dict:
+    return {"Authorization": f"Bearer {create_access_token(account_id)}"}
+
+
+ANA, BEN, CHLOE, MANAGER, DRIVER = (auth(i) for i in (ANA_ID, BEN_ID, CHLOE_DEACTIVATED_ID, MANAGER_ID, DRIVER_ID))
+
+# The checkout snapshot: none of these may change after the order is saved
+SNAPSHOT_FIELDS = (
+    "id",
+    "customer_id",
+    "cart_id",
+    "restaurant_id",
+    "items",
+    "subtotal",
+    "total",
+    "delivery_address",
+    "created_at",
+)
+
+
+def order_record(order_id: int = 1, status: str = PLACED, customer_id: int = ANA_ID, **changes) -> dict:
+    return {
+        "id": order_id,
+        "customer_id": customer_id,
+        "cart_id": order_id,
+        "restaurant_id": 1,
+        "items": [
+            {"menu_item_id": 1, "name": "Pepperoni Pizza", "unit_price": 16.99, "quantity": 2, "line_total": 33.98}
+        ],
+        "subtotal": 33.98,
+        "total": 33.98,
+        "delivery_address": "1 Demo Street",
+        "status": status,
+        "created_at": f"2026-12-01T12:00:{order_id:02d}+00:00",
+        **changes,
+    }
+
+
+def write_orders(tmp_path, orders: list[dict]) -> None:
+    (tmp_path / "orders.json").write_text(json.dumps(orders, indent=4), encoding="utf-8")
+
+
+def saved_orders(tmp_path) -> list[dict]:
+    return json.loads((tmp_path / "orders.json").read_text(encoding="utf-8"))
+
+
+def orders_bytes(tmp_path) -> bytes:
+    return (tmp_path / "orders.json").read_bytes()
+
+
+@pytest.fixture
+def service(tmp_path):
+    return OrderService(OrderRepository(tmp_path / "orders.json"))
+
+
+# --- 6.2 (#117): a manager advances an order's status ---
+
+
+@pytest.mark.parametrize("current, new", [(PLACED, PREPARING), (PREPARING, READY)])
+def test_manager_moves_an_order_along_an_allowed_transition(client, tmp_path, current, new):
+    write_orders(tmp_path, [order_record(status=current)])
+    response = client.patch("/orders/1/status", json={"status": new}, headers=MANAGER)
+    assert response.status_code == 200
+    assert response.json()["status"] == new
+    assert response.json()["updated_at"] is not None
+    assert saved_orders(tmp_path)[0]["status"] == new
+
+
+def test_manager_takes_an_order_from_placed_to_ready_in_two_steps(client, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    for status in (PREPARING, READY):
+        assert client.patch("/orders/1/status", json={"status": status}, headers=MANAGER).status_code == 200
+    assert saved_orders(tmp_path)[0]["status"] == READY
+
+
+@pytest.mark.parametrize(
+    "current, new",
+    [
+        (PLACED, READY),  # skips preparing
+        (PREPARING, PREPARING),  # same status
+        (READY, PREPARING),  # backwards
+        (READY, READY),
+        (OUT_FOR_DELIVERY, READY),
+        (DELIVERED, PREPARING),  # final
+        (CANCELLED, PREPARING),  # final
+        (CANCELLED, READY),
+    ],
+)
+def test_invalid_transition_returns_409_and_leaves_the_file_unchanged(client, tmp_path, current, new):
+    write_orders(tmp_path, [order_record(status=current)])
+    before = orders_bytes(tmp_path)
+    response = client.patch("/orders/1/status", json={"status": new}, headers=MANAGER)
+    assert response.status_code == 409
+    assert f"from '{current}' to '{new}'" in response.json()["detail"]
+    assert orders_bytes(tmp_path) == before
+
+
+@pytest.mark.parametrize("status", [PLACED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED, "shipped", ""])
+def test_statuses_a_manager_does_not_set_here_are_422(client, tmp_path, status):
+    # cancelled has its own endpoint; out_for_delivery and delivered belong to the delivery workflow
+    write_orders(tmp_path, [order_record(status=PREPARING)])
+    before = orders_bytes(tmp_path)
+    response = client.patch("/orders/1/status", json={"status": status}, headers=MANAGER)
+    assert response.status_code == 422
+    assert orders_bytes(tmp_path) == before
+
+
+@pytest.mark.parametrize("body", [{}, {"status": PREPARING, "total": 0}, {"status": PREPARING, "items": []}])
+def test_body_with_missing_or_extra_fields_is_422(client, tmp_path, body):
+    write_orders(tmp_path, [order_record()])
+    before = orders_bytes(tmp_path)
+    assert client.patch("/orders/1/status", json=body, headers=MANAGER).status_code == 422
+    assert orders_bytes(tmp_path) == before
+
+
+def test_status_change_leaves_the_snapshot_byte_for_byte_unchanged(client, tmp_path):
+    write_orders(tmp_path, [order_record(), order_record(2, customer_id=BEN_ID)])
+    before = saved_orders(tmp_path)
+    client.patch("/orders/1/status", json={"status": PREPARING}, headers=MANAGER)
+    after = saved_orders(tmp_path)
+    for field in SNAPSHOT_FIELDS:
+        assert json.dumps(after[0][field]) == json.dumps(before[0][field])
+    assert set(after[0]) == set(before[0]) | {"updated_at"}
+    assert after[1] == before[1]  # other orders are untouched
+
+
+def test_customer_gets_403_and_nothing_changes(client, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    before = orders_bytes(tmp_path)
+    for headers in (ANA, DRIVER, CHLOE):
+        assert client.patch("/orders/1/status", json={"status": PREPARING}, headers=headers).status_code == 403
+    assert orders_bytes(tmp_path) == before
+
+
+@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer not-a-token"}])
+def test_unauthenticated_caller_gets_401(client, tmp_path, headers):
+    write_orders(tmp_path, [order_record()])
+    response = client.patch("/orders/1/status", json={"status": PREPARING}, headers=headers)
+    assert response.status_code == 401
+    assert "detail" in response.json()
+
+
+def test_missing_order_is_404(client):
+    response = client.patch("/orders/99/status", json={"status": PREPARING}, headers=MANAGER)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Order 99 not found"}
+
+
+def test_service_refuses_statuses_that_are_not_set_by_a_manager(service, tmp_path):
+    write_orders(tmp_path, [order_record(status=READY)])
+    for status in (CANCELLED, OUT_FOR_DELIVERY, DELIVERED):
+        with pytest.raises(NotAManagerStatusError):
+            service.change_status(1, status)
+    assert saved_orders(tmp_path)[0]["status"] == READY
+
+
+def test_service_change_status_uses_the_transition_table(service, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    assert service.change_status(1, PREPARING)["status"] == PREPARING
+    with pytest.raises(InvalidStatusTransitionError):
+        service.change_status(1, PREPARING)
+    with pytest.raises(OrderNotFoundError):
+        service.change_status(99, PREPARING)
+
+
+def test_repository_update_status_changes_only_status_and_time(tmp_path):
+    write_orders(tmp_path, [order_record()])
+    repository = OrderRepository(tmp_path / "orders.json")
+    updated = repository.update_status(1, PREPARING, "2026-12-02T09:00:00+00:00")
+    assert updated == {**order_record(), "status": PREPARING, "updated_at": "2026-12-02T09:00:00+00:00"}
+    assert saved_orders(tmp_path) == [updated]
+    assert repository.update_status(99, PREPARING, "2026-12-02T09:00:00+00:00") is None
+
+
+def test_changed_order_is_still_a_valid_order_and_m2_orders_still_load(client, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    client.patch("/orders/1/status", json={"status": PREPARING}, headers=MANAGER)
+    Order.model_validate(saved_orders(tmp_path)[0])
+    Order.model_validate(order_record())  # no updated_at: an M2 order
+    assert Order.model_validate(order_record()).updated_at is None
+
+
+def test_openapi_documents_the_status_route():
+    from app.main import app
+
+    operation = app.openapi()["paths"]["/orders/{order_id}/status"]["patch"]
+    assert {"200", "401", "403", "404", "409", "422"} <= set(operation["responses"])
+    body = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
+    assert app.openapi()["components"]["schemas"][body]["properties"]["status"]["enum"] == [PREPARING, READY]
+    assert set(ORDER_STATUSES) >= {PREPARING, READY}
