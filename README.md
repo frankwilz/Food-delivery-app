@@ -436,6 +436,19 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 
 **Gap found and fixed (5.3):** the one-restaurant rule was only checked when an item was added. If `carts.json` was changed outside the API, checkout would accept a cart that mixed restaurants and save an order with another restaurant's item. `CheckoutService.prepare` now rechecks every item's restaurant with the same `DifferentRestaurantError` and refuses with `409`.
 
+## Reports
+
+`ReportService` in `app/services/report_service.py` calculates three read-only reports from the order snapshots in `data/orders.json`. It only reads files, never writes them. Because the figures come from the names, quantities and totals saved at checkout, an item renamed, repriced or deactivated later still reports as it was ordered.
+
+| Report | What counts | Sorted by |
+| --- | --- | --- |
+| Revenue by restaurant | The sum of `total` over **`delivered`** orders only. Cancelled and in-progress orders never count. Calculated with `Decimal` and rounded half-up to 2 decimals. Restaurants without a delivered order are left out. | Revenue, largest first, then `restaurant_id` ascending |
+| Top items | The total `quantity` per `menu_item_id` over every order **except `cancelled`** ones. An order still in progress counts, because it is real demand. The item is shown with the name from its newest snapshot. | Quantity, largest first, then `menu_item_id` ascending |
+| Orders by status | The number of orders in each status. **Every status is listed, including those with 0 orders.** | Count, largest first, then status name ascending |
+
+- **Statuses:** `ORDER_STATUSES` in `app/schemas/order.py` is the one list of statuses: `placed`, `preparing`, `ready`, `out_for_delivery`, `delivered`, `cancelled`. #116 defines the transitions between them.
+- **Empty data:** with no orders, revenue and top items are empty lists and every status has a count of 0. That is not an error.
+
 ## Error Handling
 
 Every error response is JSON with the shared `ErrorResponse` shape, `{"detail": "..."}`, and every error status is listed in `/docs`.
@@ -518,6 +531,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
+| `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |
 | `tests/test_concurrency.py` | Concurrent JSON changes, unique IDs, active-cart creation and one order per cart within one server process. |
 | `tests/test_demo_scenarios.py`, `tests/test_regressions.py` | Full subsystem/demo scenarios and reproductions of the checkout/cart race fixed in PR #95; restored through the 5.8 PR. |

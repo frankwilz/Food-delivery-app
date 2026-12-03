@@ -3,6 +3,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+# Every order status, in lifecycle order: placed → preparing → ready → out_for_delivery → delivered,
+# with cancelled as the way out. The one list the rest of the code (e.g. the reports) uses.
+# #116 will widen `Order.status` below to this set and add the transition table.
+ORDER_STATUSES = ("placed", "preparing", "ready", "out_for_delivery", "delivered", "cancelled")
+
 
 class OrderItem(BaseModel):
     """One order line: a snapshot of the menu item's name and price at checkout."""
