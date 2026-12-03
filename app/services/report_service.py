@@ -15,7 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from app.repositories.order_repository import OrderRepository
 from app.repositories.restaurant_repository import RestaurantRepository
-from app.schemas.order import ORDER_STATUSES
+from app.schemas.order import CANCELLED, DELIVERED, ORDER_STATUSES
 from app.services.pricing import CENT
 
 
@@ -29,7 +29,7 @@ class ReportService:
         revenue: dict[int, Decimal] = defaultdict(Decimal)
         delivered: Counter[int] = Counter()
         for order in self.order_repository.get_all():
-            if order["status"] != "delivered":
+            if order["status"] != DELIVERED:
                 continue
             # str() first, so 35.97 becomes Decimal("35.97") rather than its binary approximation
             revenue[order["restaurant_id"]] += Decimal(str(order["total"]))
@@ -53,7 +53,7 @@ class ReportService:
         quantities: Counter[int] = Counter()
         latest: dict[int, tuple] = {}  # menu item id -> ((created_at, order id), name, restaurant id)
         for order in self.order_repository.get_all():
-            if order["status"] == "cancelled":
+            if order["status"] == CANCELLED:
                 continue
             placed = (order["created_at"], order["id"])
             for line in order["items"]:

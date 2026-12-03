@@ -441,6 +441,30 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 
 **Gap found and fixed (5.3):** the one-restaurant rule was only checked when an item was added. If `carts.json` was changed outside the API, checkout would accept a cart that mixed restaurants and save an order with another restaurant's item. `CheckoutService.prepare` now rechecks every item's restaurant with the same `DifferentRestaurantError` and refuses with `409`.
 
+## Order Lifecycle
+
+Every order starts as `placed` at checkout and then moves through these statuses. The names are defined once, in `app/schemas/order.py` (`ORDER_STATUSES`), and the allowed moves are one table, `ORDER_TRANSITIONS` in `app/services/order_service.py`.
+
+```
+placed → preparing → ready → out_for_delivery → delivered
+   ↘          ↘
+    cancelled   cancelled
+```
+
+| From | Allowed next | Notes |
+| --- | --- | --- |
+| `placed` | `preparing`, `cancelled` | New orders start here. |
+| `preparing` | `ready`, `cancelled` | The last status an order can be cancelled from. |
+| `ready` | `out_for_delivery` | Can no longer be cancelled. |
+| `out_for_delivery` | `delivered` | |
+| `delivered` | none (final) | Counts toward revenue in the reports. |
+| `cancelled` | none (final) | Kept in `orders.json` and still retrievable. |
+
+- **One place decides:** every status change must call `check_transition(current, new)`, which raises `InvalidStatusTransitionError` (`409`) for any move not in the table, including staying in the same status or leaving a final status. `allowed_next_statuses(status)` lists the moves the frontend may offer.
+- **Who may make each move** is checked by the endpoint that makes it, not by the table.
+- **Only the status changes.** Items, prices, totals and the delivery address are checkout snapshots and are never rewritten by a status change.
+- **Existing data:** orders saved in M2 have status `placed`, which is still valid, so `orders.json` loads unchanged.
+
 ## Reports
 
 `ReportService` in `app/services/report_service.py` calculates three read-only reports from the order snapshots in `data/orders.json`. It only reads files, never writes them. Because the figures come from the names, quantities and totals saved at checkout, an item renamed, repriced or deactivated later still reports as it was ordered.
@@ -452,7 +476,7 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 | Orders by status | The number of orders in each status. **Every status is listed, including those with 0 orders.** | Count, largest first, then status name ascending |
 
 - **Endpoints:** `GET /reports/revenue-by-restaurant`, `GET /reports/top-items` and `GET /reports/orders-by-status` (`app/api/routes/reports.py`, response models in `app/schemas/report.py`). The whole router is protected by `require_reporting`, so a request without a token gets `401`, and a customer, driver or deactivated account gets `403`, before any order data is read. `revenue` is sent as a string with exactly 2 decimals (e.g. `"35.97"`), so no rounding happens in JSON; display it as given.
-- **Statuses:** `ORDER_STATUSES` in `app/schemas/order.py` is the one list of statuses: `placed`, `preparing`, `ready`, `out_for_delivery`, `delivered`, `cancelled`. #116 defines the transitions between them.
+- **Statuses:** `ORDER_STATUSES` in `app/schemas/order.py` is the one list of statuses: `placed`, `preparing`, `ready`, `out_for_delivery`, `delivered`, `cancelled`. The moves between them are in [Order Lifecycle](#order-lifecycle).
 - **Empty data:** with no orders, revenue and top items are empty lists and every status has a count of 0. That is not an error.
 
 ## Error Handling
@@ -537,6 +561,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
+| `tests/test_order_statuses.py` | Order statuses and the transition table (6.1): the table covers exactly `ORDER_STATUSES`, every allowed move passes, every other move (same status, backwards, skipping a step, leaving a final status) is refused with `409`, unknown statuses are rejected, saved `placed` orders still load, every status is accepted by the `Order` model, and no status string is written anywhere else in `app/`. |
 | `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. Report endpoints (8.3): 401 without a token, 403 for customers, drivers and deactivated accounts, 200 for the manager with data and with empty data, and the OpenAPI response shapes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |
 | `tests/test_concurrency.py` | Concurrent JSON changes, unique IDs, active-cart creation and one order per cart within one server process. |
