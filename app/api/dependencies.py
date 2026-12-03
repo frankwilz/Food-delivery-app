@@ -16,6 +16,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core import config
 from app.repositories.cart_repository import CartRepository
 from app.repositories.customer_repository import CustomerRepository
+from app.repositories.delivery_repository import DeliveryRepository
 from app.repositories.menu_item_repository import MenuItemRepository
 from app.repositories.order_repository import OrderRepository
 from app.repositories.restaurant_repository import RestaurantRepository
@@ -49,6 +50,10 @@ def get_cart_repository() -> CartRepository:
 
 def get_order_repository() -> OrderRepository:
     return OrderRepository(config.ORDERS_FILE)
+
+
+def get_delivery_repository() -> DeliveryRepository:
+    return DeliveryRepository(config.DELIVERIES_FILE)
 
 
 # --- Services: built from the repositories and services they need ---

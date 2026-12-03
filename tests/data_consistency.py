@@ -4,6 +4,7 @@ from pathlib import Path
 
 from app.schemas.cart import MAX_QUANTITY, Cart
 from app.schemas.customer import Customer
+from app.schemas.delivery import Delivery
 from app.schemas.menu_item import MenuItem
 from app.schemas.order import Order
 from app.schemas.restaurant import Restaurant
@@ -14,6 +15,7 @@ SCHEMAS = {
     "customers": Customer,
     "carts": Cart,
     "orders": Order,
+    "deliveries": Delivery,
 }
 
 
@@ -64,5 +66,16 @@ def load_and_check(data_dir: Path) -> dict[str, dict[int, dict]]:
         total = sum(Decimal(str(line["line_total"])) for line in order["items"])
         assert total == Decimal(str(order["subtotal"])) == Decimal(str(order["total"]))
     assert len(ordered_carts) == len(set(ordered_carts)), "a cart became two orders"
+
+    delivered_orders = []
+    for delivery in data["deliveries"].values():
+        assert delivery["order_id"] in data["orders"], f"delivery {delivery['id']}: no such order"
+        delivered_orders.append(delivery["order_id"])
+        # A driver is set exactly once the delivery is past `pending`.
+        # TODO: also check driver_id points to a real driver once drivers exist.
+        assert (delivery["driver_id"] is None) == (delivery["status"] == "pending"), (
+            f"delivery {delivery['id']}: driver_id does not match status {delivery['status']!r}"
+        )
+    assert len(delivered_orders) == len(set(delivered_orders)), "an order has two deliveries"
 
     return data
