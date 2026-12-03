@@ -143,10 +143,12 @@ def test_order_model_rejects_an_unknown_status():
 
 
 def test_committed_orders_still_load():
-    orders = json.loads((BASE_DIR / "data" / "orders.json").read_text(encoding="utf-8"))
+    orders = {order["id"]: order for order in json.loads((BASE_DIR / "data" / "orders.json").read_text(encoding="utf-8"))}
     assert orders, "the representative data has saved orders"
-    for order in orders:
-        assert Order.model_validate(order).status == PLACED
+    for order in orders.values():
+        Order.model_validate(order)
+    # The two orders saved in M2, before statuses existed, are still `placed` and still load
+    assert (orders[1]["status"], orders[2]["status"]) == (PLACED, PLACED)
 
 
 def test_saved_placed_orders_are_still_returned_by_the_api(client):

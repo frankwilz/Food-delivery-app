@@ -306,7 +306,7 @@ FastAPI runs the routes in a thread pool, so two requests can change the same da
 
 `app/api/dependencies.py` builds every repository and service through FastAPI's `Depends` functions. Routes request services from that module. Checkout receives the customer and menu services, cart service/repository, restaurant repository and order repository; it never opens another subsystem's JSON file. Shared dependencies are reused within a request, and file paths come from `app.core.config` when repositories are built.
 
-To demonstrate the complete API workflow in `/docs`, use a temporary copy of all five data files:
+To demonstrate the complete API workflow in `/docs`, use a temporary copy of all six data files:
 
 ```bash
 cp -r data /tmp/m2-demo-data
@@ -560,7 +560,7 @@ The default data directory is `data/` at the repository root. Set the `DATA_DIR`
 DATA_DIR=/absolute/path/to/test-data python -m uvicorn app.main:app --reload
 ```
 
-The configured directory must contain all five files: `restaurants.json`, `menu_items.json`, `customers.json`, `carts.json` and `orders.json`. This setting allows automated tests to use isolated temporary data instead of modifying the committed representative data.
+The configured directory must contain all six files: `restaurants.json`, `menu_items.json`, `customers.json`, `carts.json`, `orders.json` and `deliveries.json`. This setting allows automated tests to use isolated temporary data instead of modifying the committed representative data.
 
 Login tokens are configured with two more environment variables:
 
@@ -593,7 +593,23 @@ The committed file contains four restaurant records with stable integer identifi
 | `dev.patel@example.com` | `Dev-demo-2026` | manager | yes |
 | `eli.nguyen@example.com` | `Eli-demo-2026` | driver | yes |
 
-`data/carts.json` and `data/orders.json` complete the linked demo data. Ben has a historical order and an active restaurant-2 cart totaling 15.27; logging in as Ben allows an immediate checkout demo. Chloe's past order is retained after account deactivation. Ana has no carts or orders, so she can demonstrate a fresh workflow. Every customer, restaurant, menu-item and cart reference points to an existing record; order totals reflect saved snapshots rather than current menu prices.
+`data/carts.json` and `data/orders.json` complete the linked demo data. Every order has its own checked-out cart, and there is an order in every status:
+
+| Order | Customer | Restaurant | Status | Total | Delivery | Shows |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Ben | Boston Pizza | `placed` | 35.97 | — | An M2 order, saved before statuses existed; the manager can move it to `preparing` |
+| 2 | Chloe | Taco Bell | `placed` | 6.49 | — | Kept after the account was deactivated |
+| 3 | Ben | Boston Pizza | `delivered` | 45.97 | 1, `delivered` by Eli | Revenue; Pepperoni at its old price of 15.99 (the snapshot, not today's 16.99) |
+| 4 | Chloe | Taco Bell | `delivered` | 24.05 | 2, `delivered` by Eli | Revenue from a now-deactivated customer |
+| 5 | Ben | Taco Bell | `delivered` | 12.98 | 3, `delivered` by Eli | Revenue |
+| 6 | Ben | Boston Pizza | `cancelled` | 27.98 | — | Cancelled while `placed`; left out of revenue and top items |
+| 7 | Ben | Boston Pizza | `out_for_delivery` | 26.48 | 4, `picked_up` by Eli | Eli can mark it delivered |
+| 8 | Ben | Taco Bell | `ready` | 6.87 | 5, `pending`, no driver yet | The manager can assign a driver |
+| 9 | Ben | Boston Pizza | `preparing` | 13.99 | — | The manager can mark it ready, or cancel it |
+
+With this data the manager's reports are not empty: revenue is 45.97 (Boston Pizza) and 37.03 (Taco Bell), Crunchwrap Supreme is the most-ordered item, and every status has at least one order. Ben also has an active restaurant-2 cart totaling 15.27, so logging in as Ben allows an immediate checkout demo. Ana has no carts or orders, so she can demonstrate a fresh workflow.
+
+`data/deliveries.json` holds the five deliveries in the table. Each one is in step with its order (`pending` ↔ `ready`, `picked_up` ↔ `out_for_delivery`, `delivered` ↔ `delivered`), every order that has left the kitchen has one, and every order that has changed status has an `updated_at` after its `created_at`. `tests/test_workflow.py` checks all of this, and `tests/data_consistency.py` checks the links between all six files. Every customer, restaurant, menu-item and cart reference points to an existing record; order totals reflect saved snapshots rather than current menu prices.
 
 ## Tests
 
@@ -633,7 +649,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. 6.5: status pills in order history and detail; the Cancel button only while `placed`, posting to `/orders/{id}/cancel` and rendering the returned order; a refused cancel shows the API message and reloads the order, dropping the button once it moved on; the order queue is managers-only with no request otherwise, offers only the allowed moves per status, sends `PATCH /orders/{id}/status` or the cancel call and reloads, filters by status, and shows a `409`. |
 | `tests/frontend/orders.test.mjs` | 6.5: status labels in lifecycle order, the next manager step for each status, which roles and statuses get a Cancel button, `canManageOrders` per role, and the paths, methods and bodies of the three order-management calls. |
 
-**Isolated test data:** `tests/conftest.py` copies all five JSON files into a fresh temporary folder before **every** test and sets their paths in `app.core.config`. Feature tests start with empty carts/orders; the seeded workflow test explicitly restores the representative history in its temporary directory. Tests can create and update freely without changing the committed data or affecting each other. Restart tests use separate copies through `DATA_DIR`.
+**Isolated test data:** `tests/conftest.py` copies all six JSON files into a fresh temporary folder before **every** test and sets their paths in `app.core.config`. Feature tests start with empty carts, orders and deliveries; the seeded workflow test explicitly restores the representative history in its temporary directory. Tests can create and update freely without changing the committed data or affecting each other. Restart tests use separate copies through `DATA_DIR`.
 
 **Continuous integration:** `.github/workflows/tests.yml` runs the Python suite on 3.11/3.13 and frontend tests on Node 22 for every push and PR. Python jobs also check that `data/` was not modified. This round requests Abdul138, EuReKaA99 and tayo-ak; each PR needs at least two teammate approvals and green checks before merging.
 
@@ -686,6 +702,7 @@ Food-delivery-app/
 ├── data/
 │   ├── carts.json
 │   ├── customers.json
+│   ├── deliveries.json
 │   ├── menu_items.json
 │   ├── orders.json
 │   └── restaurants.json
