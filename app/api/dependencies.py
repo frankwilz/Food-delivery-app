@@ -30,6 +30,7 @@ from app.services.checkout_service import CheckoutService
 from app.services.customer_service import CustomerService
 from app.services.menu_service import MenuService
 from app.services.order_service import OrderService
+from app.services.report_service import ReportService
 from app.services.restaurant_service import RestaurantService
 
 # --- Repositories: the only place a data file path is turned into a repository ---
@@ -96,6 +97,13 @@ def get_order_service(orders: OrderRepository = Depends(get_order_repository)) -
     return OrderService(orders)
 
 
+def get_report_service(
+    orders: OrderRepository = Depends(get_order_repository),
+    restaurants: RestaurantRepository = Depends(get_restaurant_repository),
+) -> ReportService:
+    return ReportService(orders, restaurants)
+
+
 # Declares the "Bearer token" scheme in /docs, which adds the Authorize button.
 # auto_error=False lets a missing header reach get_current_customer, so every 401
 # has the same JSON shape as the other errors.
@@ -158,4 +166,13 @@ require_reporting = require_roles(*REPORTING_ROLES)
 MANAGER_ONLY = {
     401: {"model": ErrorResponse, "description": "The token is missing, invalid or expired"},
     403: {"model": ErrorResponse, "description": "The account is not a manager, or has been deactivated"},
+}
+
+# The extra error responses of a reporting route, for its `responses=` in /docs
+REPORTING_ONLY = {
+    401: {"model": ErrorResponse, "description": "The token is missing, invalid or expired"},
+    403: {
+        "model": ErrorResponse,
+        "description": "The account does not have the reporting role (manager), or has been deactivated",
+    },
 }
