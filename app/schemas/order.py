@@ -1,7 +1,21 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+# Every order status, in lifecycle order: placed → preparing → ready → out_for_delivery → delivered,
+# with cancelled as the way out. Code refers to these names, never to the strings themselves.
+# The allowed moves between them are ORDER_TRANSITIONS in app/services/order_service.py.
+PLACED = "placed"
+PREPARING = "preparing"
+READY = "ready"
+OUT_FOR_DELIVERY = "out_for_delivery"
+DELIVERED = "delivered"
+CANCELLED = "cancelled"
+
+ORDER_STATUSES = (PLACED, PREPARING, READY, OUT_FOR_DELIVERY, DELIVERED, CANCELLED)
+
+OrderStatus = Literal[ORDER_STATUSES]
 
 
 class OrderItem(BaseModel):
@@ -26,5 +40,28 @@ class Order(BaseModel):
     subtotal: float = Field(description="Sum of the line totals.")
     total: float = Field(description="Amount paid. Equals the subtotal (no delivery fee or tax yet).")
     delivery_address: str = Field(description="The customer's delivery address at checkout.")
-    status: Literal["placed"] = Field(description="Always `placed` for now.")
+    status: OrderStatus = Field(
+        description=(
+            "Where the order is in its lifecycle: `placed` → `preparing` → `ready` → `out_for_delivery` → "
+            "`delivered`, or `cancelled` from `placed` or `preparing`. Every new order starts as `placed`."
+        )
+    )
     created_at: datetime = Field(description="When the order was placed (UTC).")
+    updated_at: datetime | None = Field(
+        default=None, description="When the status last changed (UTC); null while the order is still as placed."
+    )
+
+
+# Statuses a manager sets with `PATCH /orders/{id}/status`. `cancelled` has its own endpoint
+# (`POST /orders/{id}/cancel`), and `out_for_delivery`/`delivered` belong to the delivery workflow.
+MANAGER_SET_STATUSES = (PREPARING, READY)
+
+
+class OrderStatusUpdate(BaseModel):
+    """Body of `PATCH /orders/{order_id}/status`."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"example": {"status": PREPARING}})
+
+    status: Literal[MANAGER_SET_STATUSES] = Field(
+        description="The next status: `preparing` (from `placed`) or `ready` (from `preparing`)."
+    )

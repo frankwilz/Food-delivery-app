@@ -1,3 +1,5 @@
+import { ORDER_STATUSES, canCancel, canManageOrders, nextManagerStatus, orderCalls, statusLabel } from './orders.mjs';
+
 // Every amount displayed here comes from the API, including cart and order totals.
 export function createShopping({ app, el, request, money, getUser, navigate, toast }) {
   const button = (text, action, className = 'btn') => {
@@ -135,6 +137,9 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
     catch (error) { if (current()) { holder.textContent = ''; report(status, error); } }
   }
 
+  const statusPill = status => el('span', { class: 'status-pill status-' + status }, statusLabel(status));
+  const call = ([path, options]) => request(path, options);
+
   function orderLines(order) {
     return el('div', { class: 'order-lines' }, order.items.map(line =>
       el('div', { class: 'order-line' },
@@ -154,7 +159,7 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
       if (!orders.length) holder.append(el('p', { class: 'state' }, 'You have no orders yet.'));
       for (const order of orders) holder.append(el('a', { href: '#/orders/' + order.id, class: 'order-card' },
         el('h2', {}, 'Order #' + order.id), el('p', {}, new Date(order.created_at).toLocaleString()),
-        el('p', {}, 'Status: ' + order.status), el('strong', {}, money(order.total))));
+        el('p', {}, statusPill(order.status)), el('strong', {}, money(order.total))));
     } catch (error) { if (current()) { holder.textContent = ''; holder.append(el('p', { class: 'state error' }, error.message)); } }
   }
 
@@ -166,13 +171,108 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
     try {
       const order = await request('/orders/' + id);
       if (!current()) return;
-      holder.textContent = '';
-      holder.append(el('h2', {}, 'Order #' + order.id), el('p', {}, 'Status: ' + order.status),
-        el('p', {}, 'Placed: ' + new Date(order.created_at).toLocaleString()),
-        el('p', {}, 'Delivery address: ' + order.delivery_address), orderLines(order), totals(order),
-        el('a', { href: '#/orders', class: 'text-link' }, 'View all my orders'));
+      render(order);
     } catch (error) { if (current()) { holder.textContent = ''; holder.append(el('p', { class: 'state error' }, error.message)); } }
+
+    // `refused` keeps the API's message on screen after a refused cancel
+    function render(order, refused) {
+      holder.textContent = '';
+      const status = message();
+      if (refused) report(status, refused);
+      holder.append(el('div', { class: 'order-card-head' }, el('h2', {}, 'Order #' + order.id), statusPill(order.status)),
+        el('p', {}, 'Placed: ' + new Date(order.created_at).toLocaleString()),
+        el('p', {}, 'Delivery address: ' + order.delivery_address), orderLines(order), totals(order));
+      // Offered only when the API would allow it; the API still checks the order's current status
+      if (canCancel(order, getUser()?.role)) {
+        const cancel = button('Cancel order', async () => {
+          cancel.disabled = true;
+          status.className = 'form-msg'; status.textContent = 'Cancelling…';
+          try {
+            const cancelled = await call(orderCalls.cancel(order.id));
+            if (current()) { toast('Order #' + order.id + ' cancelled'); render(cancelled); }
+          } catch (error) {
+            if (!current()) return;
+            // The order may have moved on since this page loaded: show it as it is now, with the reason
+            try { const fresh = await call(['/orders/' + encodeURIComponent(order.id)]); if (current()) render(fresh, error); }
+            catch { report(status, error); cancel.disabled = false; }
+          }
+        }, 'btn ghost');
+        holder.append(el('div', { class: 'order-actions' }, cancel, status));
+      } else if (refused) holder.append(status);
+      holder.append(el('a', { href: '#/orders', class: 'text-link' }, 'View all my orders'));
+    }
   }
 
-  return { menuActions, showCart, showOrders, showOrder };
+  // ---------- Order queue (managers) ----------
+  async function showOrderQueue(filter = '') {
+    app.textContent = '';
+    app.append(el('a', { href: '#/', class: 'back' }, '← Restaurants'), el('h1', {}, 'Order queue'));
+    const user = getUser();
+    if (!canManageOrders(user)) {
+      app.append(el('div', { class: 'state' }, 'The order queue is only available to managers. ',
+        user ? '' : el('a', { href: '#/signin', class: 'text-link' }, 'Sign in')));
+      return;
+    }
+    const current = active();
+    const chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'Filter by status' });
+    for (const value of ['', ...ORDER_STATUSES]) {
+      const chip = el('button', { class: 'chip', type: 'button', 'aria-pressed': String(value === filter) },
+        value ? statusLabel(value) : 'All orders');
+      chip.addEventListener('click', () => { if (value !== filter) showOrderQueue(value); });
+      chips.append(chip);
+    }
+    const status = message();
+    const holder = el('section', { class: 'order-list', 'aria-label': 'Orders' }, el('p', {}, 'Loading orders…'));
+    app.append(el('p', { class: 'muted' }, 'Newest first. Move orders through the kitchen; picked-up and delivered are set by the delivery workflow.'),
+      chips, status, holder);
+
+    async function act(order, apiCall, done) {
+      holder.querySelectorAll('button').forEach(node => { node.disabled = true; });
+      status.className = 'form-msg'; status.textContent = 'Updating order #' + order.id + '…';
+      try {
+        await call(apiCall);
+        if (!current()) return;
+        status.textContent = '';
+        toast(done);
+        await load();
+      } catch (error) {
+        if (!current()) return;
+        report(status, error);
+        holder.querySelectorAll('button').forEach(node => { node.disabled = false; });
+      }
+    }
+
+    function card(order) {
+      const next = nextManagerStatus(order);
+      const actions = el('div', { class: 'order-actions' });
+      if (next) actions.append(button('Mark ' + statusLabel(next).toLowerCase(),
+        () => act(order, orderCalls.changeStatus(order.id, next), `Order #${order.id} is ${statusLabel(next).toLowerCase()}`)));
+      if (canCancel(order, 'manager')) actions.append(button('Cancel order',
+        () => act(order, orderCalls.cancel(order.id), `Order #${order.id} cancelled`), 'btn ghost'));
+      if (!actions.children.length) actions.append(el('p', { class: 'muted' },
+        order.status === 'ready' ? 'Waiting for delivery.' : 'No further kitchen steps.'));
+      return el('article', { class: 'order-card' },
+        el('div', { class: 'order-card-head' }, el('h2', {}, 'Order #' + order.id), statusPill(order.status)),
+        el('p', { class: 'muted' }, `${new Date(order.created_at).toLocaleString()} · Customer #${order.customer_id} · Restaurant #${order.restaurant_id}`),
+        el('p', {}, 'Deliver to: ' + order.delivery_address),
+        orderLines(order),
+        el('div', { class: 'order-card-foot' }, el('strong', {}, money(order.total)), actions));
+    }
+
+    async function load() {
+      const orders = await call(orderCalls.listAll(filter));
+      if (!current()) return;
+      holder.textContent = '';
+      if (!orders.length) {
+        holder.append(el('div', { class: 'state' }, filter ? `No ${statusLabel(filter).toLowerCase()} orders.` : 'No orders have been placed yet.'));
+        return;
+      }
+      holder.append(...orders.map(card));
+    }
+
+    try { await load(); }
+    catch (error) { if (current()) { holder.textContent = ''; holder.append(el('div', { class: 'state error' }, 'Could not load the orders (' + error.message + ').')); } }
+  }
+
+  return { menuActions, showCart, showOrders, showOrder, showOrderQueue };
 }

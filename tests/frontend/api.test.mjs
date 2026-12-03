@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, SessionChangedError, createApiClient } from "../../frontend/api.mjs";
+import { ApiError, SessionChangedError, canViewReports, createApiClient } from "../../frontend/api.mjs";
 
 const API = "http://127.0.0.1:8000";
 const TOKEN_KEY = `food-delivery:token:${API}`;
@@ -226,4 +226,81 @@ test("unsafe API addresses and absolute request destinations are rejected", asyn
   }
   await assert.rejects(h.client.request("//other.example/orders"));
   assert.equal(h.calls.length, 0);
+});
+
+const manager = { ...profile, id: 4, role: "manager" };
+const REPORTS = [
+  ["revenueByRestaurant", "/reports/revenue-by-restaurant",
+    [{ restaurant_id: 1, restaurant_name: "Boston Pizza", delivered_orders: 2, revenue: "35.90" }]],
+  ["topItems", "/reports/top-items", [{ menu_item_id: 1, name: "Pepperoni Pizza", restaurant_id: 1, quantity: 3 }]],
+  ["ordersByStatus", "/reports/orders-by-status", [{ status: "delivered", count: 2 }, { status: "ready", count: 0 }]],
+];
+
+for (const [method, path, body] of REPORTS) {
+  test(`${method} calls GET ${path} with the bearer token and returns the API body unchanged`, async () => {
+    const h = harness();
+    await signIn(h, "manager-token", manager);
+    h.replies.push(response(body));
+    const result = await h.client[method]();
+    const call = h.calls.at(-1);
+    assert.equal(call.url, `${API}${path}`);
+    assert.equal(call.method, undefined); // a plain GET
+    assert.equal(call.headers.get("Authorization"), "Bearer manager-token");
+    assert.deepEqual(result, body);
+  });
+}
+
+test("report money stays the exact string the API returned", async () => {
+  const h = harness();
+  await signIn(h, "manager-token", manager);
+  h.replies.push(response([{ restaurant_id: 1, restaurant_name: "Boston Pizza", delivered_orders: 1, revenue: "35.90" }]));
+  const [row] = await h.client.revenueByRestaurant();
+  assert.equal(row.revenue, "35.90");
+  assert.equal(typeof row.revenue, "string");
+});
+
+test("empty reports are returned as empty lists", async () => {
+  const h = harness();
+  await signIn(h, "manager-token", manager);
+  h.replies.push(response([]), response([]));
+  assert.deepEqual(await h.client.revenueByRestaurant(), []);
+  assert.deepEqual(await h.client.topItems(), []);
+});
+
+test("a report refused for the role raises the API error but keeps the session", async () => {
+  const h = harness();
+  await signIn(h);
+  h.replies.push(response({ detail: "Only a manager can do this" }, 403));
+  await assert.rejects(h.client.topItems(),
+    (error) => error instanceof ApiError && error.status === 403 && error.message === "403 Only a manager can do this");
+  assert.equal(h.client.snapshot().user.id, profile.id);
+  assert.equal(h.storage.data.get(TOKEN_KEY), "first-token");
+});
+
+test("a report answered with 401 signs out", async () => {
+  const h = harness();
+  await signIn(h, "manager-token", manager);
+  h.replies.push(response({ detail: "Invalid or expired token" }, 401));
+  await assert.rejects(h.client.ordersByStatus(), (error) => error instanceof ApiError && error.status === 401);
+  assert.equal(h.client.snapshot().user, null);
+  assert.equal(h.storage.data.size, 0);
+});
+
+test("a report still loading when the user signs out is discarded", async () => {
+  const h = harness();
+  await signIn(h, "manager-token", manager);
+  const pending = deferred();
+  h.replies.push(() => pending.promise);
+  const report = h.client.revenueByRestaurant();
+  h.client.logout();
+  pending.resolve(response([{ restaurant_id: 1, restaurant_name: "Boston Pizza", delivered_orders: 1, revenue: "1.00" }]));
+  await assert.rejects(report, SessionChangedError);
+});
+
+test("only managers can view reports", () => {
+  assert.equal(canViewReports(manager), true);
+  assert.equal(canViewReports(profile), false); // customer
+  assert.equal(canViewReports({ ...profile, role: "driver" }), false);
+  assert.equal(canViewReports(null), false);
+  assert.equal(canViewReports(undefined), false);
 });

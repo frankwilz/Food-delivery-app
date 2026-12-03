@@ -70,7 +70,7 @@ The API is available at `http://127.0.0.1:8000`. The committed starter catalog h
 
 ## Run the Frontend
 
-The frontend is a single page that calls the REST API with `fetch`. `index.js` handles browsing/navigation, `api.mjs` handles HTTP/session state, `account.mjs` renders account forms, and `shopping.mjs` renders ordering views. It has no build step or third-party JavaScript dependencies.
+The frontend is a single page that calls the REST API with `fetch`. `index.js` handles browsing/navigation, `api.mjs` handles HTTP/session state, `account.mjs` renders account forms, and `shopping.mjs` renders ordering views and the manager order queue, and `orders.mjs` holds the order status labels and the order-management API calls. It has no build step or third-party JavaScript dependencies.
 
 ### Launch the updated website in VS Code
 
@@ -143,6 +143,9 @@ The page must be served on port `5500`, either from `localhost` or `127.0.0.1`. 
 4. Open **Cart** to update quantities, remove items or clear the cart. Item prices, line totals, subtotal and total come from API responses.
 5. Check the delivery address and click **Place order**. The confirmation shows the saved items, prices, total, address and status. **My orders** opens your order history and saved details.
 6. Refresh to restore your session and retrieve the saved data. **Sign out** removes the token from this browser tab; changing the API address also signs you out. Expired or deactivated sessions show the API's error and require signing in again.
+7. **Reports (managers only):** sign in as `dev.patel@example.com` and a **Reports** link appears in the header (`#/reports`). It shows the three [reports](#reports) as tables, each with its own empty state. Revenue is shown exactly as the API returns it (a 2-decimal string), and an API error is displayed on the page. The link is hidden for customers and drivers, and opening `#/reports` without the manager role shows a "managers only" message. The role is checked again on every sign-in, sign-out and session restore; the API also refuses reports to other roles (`403`).
+8. **Order status and cancelling (6.5):** every order in **My orders** and on its detail page shows its status as a coloured pill. While an order is still `placed`, its detail page has a **Cancel order** button; it disappears once the restaurant starts preparing. If the API refuses (for example the order moved on in the meantime, `409`), its message is shown next to the button and the page reloads the order, so it shows the current status (and no button if it can no longer be cancelled).
+9. **Order queue (managers only):** signed in as `dev.patel@example.com`, an **Order queue** link appears in the header (`#/order-queue`). It lists every customer's orders, newest first, with chips to filter by status (**All orders**, **Placed**, **Preparing** …). Each order offers only its next allowed kitchen step (**Mark preparing**, **Mark ready**) and **Cancel order** while it is `placed` or `preparing`; `ready` and later show no buttons, since delivery moves them on. After each action the queue reloads from the API; a `409` or `403` is shown above the list. Customers and drivers do not see the link, and opening `#/order-queue` shows a "managers only" message without calling the API.
 
 Only the token is retained in `sessionStorage`, keyed by API address; profiles are fetched from `/customers/me`. Passwords are not persisted. The backend enforces ownership and roles on every protected request. Use a temporary `DATA_DIR` for browser demos as shown below.
 
@@ -211,7 +214,13 @@ Source record: dataset version **1**, published April 29, 2022, inspected Novemb
 | `DELETE` | `/cart` | Empties the active cart. |
 | `POST` | `/checkout` | Saves an order with item/price/address snapshots, then closes the cart (201). |
 | `GET` | `/orders` | Lists only the signed-in customer's orders, newest first. |
-| `GET` | `/orders/{order_id}` | Returns an owned order; missing and other customers' orders both return 404. |
+| `GET` | `/orders/all` | **Manager only.** Every order, newest first; `?status=placed` (or any status) filters (200; 401; 403; 422 unknown status). |
+| `GET` | `/orders/{order_id}` | Returns an owned order; missing and other customers' orders both return 404. A manager can read any order. |
+| `PATCH` | `/orders/{order_id}/status` | **Manager only.** Moves an order `placed` → `preparing` → `ready` (200; 401; 403 customer, driver or deactivated; 404 no such order; 409 move not allowed; 422 any other status). See [Order Lifecycle](#order-lifecycle). |
+| `POST` | `/orders/{order_id}/cancel` | A customer cancels their own `placed` order; a manager cancels any `placed` or `preparing` order (200; 401; 403 driver or deactivated; 404 no such order, or another customer's; 409 too late to cancel). |
+| `GET` | `/reports/revenue-by-restaurant` | **Manager only.** Revenue per restaurant from delivered orders, as 2-dp strings (200; 401; 403 customer, driver or deactivated). See [Reports](#reports). |
+| `GET` | `/reports/top-items` | **Manager only.** Total quantity per menu item, cancelled orders excluded (200; 401; 403). |
+| `GET` | `/reports/orders-by-status` | **Manager only.** Order count for every status, zeros included (200; 401; 403). |
 | `GET` | `/docs` | Opens FastAPI's interactive Swagger UI. |
 | `GET` | `/openapi.json` | Returns the generated OpenAPI schema. |
 
@@ -397,12 +406,25 @@ POST /auth/login
 | Endpoints | Who | Without a valid token | Wrong account |
 | --- | --- | --- | --- |
 | `GET /health`, `GET /restaurants...`, `GET .../menu...`, `POST /customers`, `POST /auth/login` | Anyone | — | — |
-| `POST`/`PATCH /restaurants...`, `POST`/`PATCH`/`DELETE .../menu...` | A signed-in, active **manager** | `401` | `403` for a customer or a deactivated account |
+| `POST`/`PATCH /restaurants...`, `POST`/`PATCH`/`DELETE .../menu...` | A signed-in, active **manager** | `401` | `403` for a customer, a driver or a deactivated account |
+| `GET /reports/...` | An account with the **reporting role**: a signed-in, active **manager** (`require_reporting`) | `401` | `403` for a customer, a driver or a deactivated account |
 | `/customers/me...`, `/cart...`, `/checkout`, `/orders...` | A signed-in, active account, acting on **its own** data only | `401` | `403` if deactivated |
 
-- **Where it is enforced:** in FastAPI dependencies in `app/api/dependencies.py`. `get_current_customer` checks the token and that the account is active. `require_role("manager")` builds on it and also checks the role; manager-only routes declare `dependencies=[Depends(require_manager)]`. Both run before the route body, so a refused request never reaches a service and writes nothing.
+- **Where it is enforced:** in FastAPI dependencies in `app/api/dependencies.py`. `get_current_customer` checks the token and that the account is active. `require_roles(*roles)` builds on it and also checks that the account has one of the given roles, e.g. `require_roles("manager", "driver")`; manager-only routes declare `dependencies=[Depends(require_manager)]`, where `require_manager = require_roles("manager")`. With one role the 403 reads `Only a manager can do this`; with several, `Only a manager or driver can do this`. Both run before the route body, so a refused request never reaches a service and writes nothing.
 - **Own data only:** customer endpoints never take a customer id from the client. The id always comes from the token (`customer["id"]`), and services look up only that customer's records, so there is no way to name another customer's cart or account.
 - **Demo:** log in as `dev.patel@example.com` (password in [Representative Data](#representative-data)) to get a manager token for the restaurant and menu forms in `/docs`.
+
+### Roles
+
+Every account has exactly one role, stored in `data/customers.json`. `POST /customers` always creates a `customer`; managers and drivers exist only as seeded accounts, and no endpoint can change a role.
+
+| Role | What it can do | Demo account |
+| --- | --- | --- |
+| `customer` | Browse restaurants and menus, manage its own profile, cart, checkout and orders. | `ana.souza@example.com` |
+| `manager` | Everything a signed-in account can do, plus create and update restaurants and menu items, and read the reports. | `dev.patel@example.com` |
+| `driver` | Sign in and use the signed-in endpoints for its own account. Delivery endpoints come with section 7 (#122), which will use `require_roles("driver", ...)`. Refused (`403`) on manager-only endpoints. | `eli.nguyen@example.com` |
+
+**Decision (#123): reports are manager-only.** Reporting gets no separate role: the manager already runs restaurants and menus, and another role would add an account and more permission cases without anything in M3 needing it. The decision lives in one place, `REPORTING_ROLES = ("manager",)` in `app/api/dependencies.py`, so a reporting role can be added later by adding it there.
 
 ## Business Rules
 
@@ -421,8 +443,58 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 | Orders are only created from a valid cart | `CheckoutService.prepare`: the customer's own active, non-empty cart, an existing and open restaurant, valid quantities and orderable items; nothing is written if a check fails | `tests/test_checkout.py::test_empty_cart_returns_400`, `tests/test_checkout.py::test_missing_restaurant_returns_404`, `tests/test_checkout.py::test_closed_restaurant_returns_409`, `tests/test_checkout.py::test_another_customers_cart_is_not_used`, `tests/test_checkout.py::test_failed_checkout_does_not_create_an_order` |
 | The cart is not cleared until the order is saved | `CheckoutService.checkout` holds cart/order transaction locks and calls `OrderRepository.create` first and `CartService.mark_checked_out` after; each order records its `cart_id`, so a cart becomes at most one order | `tests/test_checkout.py::test_cart_is_closed_only_after_the_order_is_saved`, `tests/test_checkout.py::test_order_save_failure_leaves_the_cart_unchanged`, `tests/test_checkout.py::test_checking_out_twice_creates_only_one_order`, `tests/test_checkout.py::test_order_saved_but_cart_not_closed_is_not_ordered_twice` |
 | Relationships stay valid after restarts | Repositories assign stable ids (`max + 1`) and save atomically; API removals keep referenced records, and orders keep snapshots of names, prices and the address | `tests/test_integration.py::test_customer_cart_and_order_persist_after_server_restarts`, `tests/test_workflow.py::test_representative_data_has_valid_relationships_and_totals`, `tests/test_orders.py::test_menu_price_change_after_checkout_does_not_change_the_order` |
+| Orders only move along the allowed transitions, and only the right account can make each move | `ORDER_TRANSITIONS` and `check_transition` in `app/services/order_service.py`, used by `OrderService.change_status` (manager) and `OrderService.cancel` (customer while `placed`, manager while `placed` or `preparing`) | `tests/test_order_statuses.py::test_every_other_move_is_refused_with_409`, `tests/test_order_lifecycle.py::test_invalid_transition_returns_409_and_leaves_the_file_unchanged`, `tests/test_order_lifecycle.py::test_customer_cannot_cancel_once_the_order_is_past_placed`, `tests/test_order_lifecycle.py::test_manager_cannot_cancel_a_ready_or_later_order` |
+| A status change never rewrites the order's history | `OrderRepository.update_status` writes only `status` and `updated_at`; items, prices, totals and the address stay as saved at checkout | `tests/test_order_lifecycle.py::test_status_change_leaves_the_snapshot_byte_for_byte_unchanged`, `tests/test_order_lifecycle.py::test_delivered_and_cancelled_orders_keep_their_history` |
 
 **Gap found and fixed (5.3):** the one-restaurant rule was only checked when an item was added. If `carts.json` was changed outside the API, checkout would accept a cart that mixed restaurants and save an order with another restaurant's item. `CheckoutService.prepare` now rechecks every item's restaurant with the same `DifferentRestaurantError` and refuses with `409`.
+
+## Order Lifecycle
+
+Every order starts as `placed` at checkout and then moves through these statuses. The names are defined once, in `app/schemas/order.py` (`ORDER_STATUSES`), and the allowed moves are one table, `ORDER_TRANSITIONS` in `app/services/order_service.py`.
+
+```
+placed → preparing → ready → out_for_delivery → delivered
+   ↘          ↘
+    cancelled   cancelled
+```
+
+| From | Allowed next | Notes |
+| --- | --- | --- |
+| `placed` | `preparing`, `cancelled` | New orders start here. |
+| `preparing` | `ready`, `cancelled` | The last status an order can be cancelled from. |
+| `ready` | `out_for_delivery` | Can no longer be cancelled. |
+| `out_for_delivery` | `delivered` | |
+| `delivered` | none (final) | Counts toward revenue in the reports. |
+| `cancelled` | none (final) | Kept in `orders.json` and still retrievable. |
+
+- **One place decides:** every status change must call `check_transition(current, new)`, which raises `InvalidStatusTransitionError` (`409`) for any move not in the table, including staying in the same status or leaving a final status. `allowed_next_statuses(status)` lists the moves the frontend may offer.
+- **Who may make each move** is checked by the endpoint that makes it, not by the table:
+
+| Move | Who | Endpoint |
+| --- | --- | --- |
+| `placed` → `preparing` → `ready` | Manager | `PATCH /orders/{order_id}/status` with `{"status": "preparing"}` or `{"status": "ready"}` |
+| `placed` → `cancelled` | The customer who placed it, or a manager | `POST /orders/{order_id}/cancel` |
+| `preparing` → `cancelled` | Manager only | `POST /orders/{order_id}/cancel` |
+
+- **Manager status changes (6.2):** `OrderService.change_status` checks and saves under the orders lock, so two managers cannot both move the same order. A move the table does not allow returns `409` and leaves `orders.json` unchanged; a status other than `preparing` or `ready` in the body is a `422`, because cancelling and the delivery statuses have their own workflows.
+- **Cancelling (6.3):** `OrderService.cancel` lets a customer cancel only their own order and only while it is `placed` (once the kitchen has started, `409` tells them to contact the restaurant); another customer's order is `404`, the same as for reads. A manager can cancel what the table allows. From `ready` on, nobody can cancel (`409`). Drivers get `403`. A cancelled order stays in `orders.json` and is still returned by `GET /orders` and `GET /orders/{order_id}`.
+- **Manager reads (6.4):** `GET /orders/all` lists every customer's orders newest first, with an optional `status` filter for the order queue (`OrderService.list_all`). A manager can also read any single order with `GET /orders/{order_id}` (`OrderService.get_for_account`); customers and drivers still only see their own, and `GET /orders` is still the caller's own list for everyone.
+- **Only the status changes.** Items, prices, totals and the delivery address are checkout snapshots and are never rewritten by a status change. `OrderRepository.update_status` writes only `status` and `updated_at` (when the status last changed; `null` for an order still as placed).
+- **Existing data:** orders saved in M2 have status `placed`, which is still valid, so `orders.json` loads unchanged.
+
+## Reports
+
+`ReportService` in `app/services/report_service.py` calculates three read-only reports from the order snapshots in `data/orders.json`. It only reads files, never writes them. Because the figures come from the names, quantities and totals saved at checkout, an item renamed, repriced or deactivated later still reports as it was ordered.
+
+| Report | What counts | Sorted by |
+| --- | --- | --- |
+| Revenue by restaurant | The sum of `total` over **`delivered`** orders only. Cancelled and in-progress orders never count. Calculated with `Decimal` and rounded half-up to 2 decimals. Restaurants without a delivered order are left out. | Revenue, largest first, then `restaurant_id` ascending |
+| Top items | The total `quantity` per `menu_item_id` over every order **except `cancelled`** ones. An order still in progress counts, because it is real demand. The item is shown with the name from its newest snapshot. | Quantity, largest first, then `menu_item_id` ascending |
+| Orders by status | The number of orders in each status. **Every status is listed, including those with 0 orders.** | Count, largest first, then status name ascending |
+
+- **Endpoints:** `GET /reports/revenue-by-restaurant`, `GET /reports/top-items` and `GET /reports/orders-by-status` (`app/api/routes/reports.py`, response models in `app/schemas/report.py`). The whole router is protected by `require_reporting`, so a request without a token gets `401`, and a customer, driver or deactivated account gets `403`, before any order data is read. `revenue` is sent as a string with exactly 2 decimals (e.g. `"35.97"`), so no rounding happens in JSON; display it as given.
+- **Statuses:** `ORDER_STATUSES` in `app/schemas/order.py` is the one list of statuses: `placed`, `preparing`, `ready`, `out_for_delivery`, `delivered`, `cancelled`. The moves between them are in [Order Lifecycle](#order-lifecycle).
+- **Empty data:** with no orders, revenue and top items are empty lists and every status has a count of 0. That is not an error.
 
 ## Error Handling
 
@@ -432,7 +504,7 @@ Every error response is JSON with the shared `ErrorResponse` shape, `{"detail": 
 | --- | --- |
 | `400` | An empty profile/restaurant/menu update; a combined cart quantity above the limit; checkout without a filled active cart or with an invalid stored quantity. |
 | `401` | The login email or password is wrong, or a protected endpoint was called with a missing, invalid or expired token. The response includes a `WWW-Authenticate: Bearer` header. |
-| `403` | The account has been deactivated (at login with the correct password, and on every protected endpoint, including with a token issued before deactivation), or a customer called a manager-only endpoint. |
+| `403` | The account has been deactivated (at login with the correct password, and on every protected endpoint, including with a token issued before deactivation), or the account does not have the role an endpoint requires (e.g. a customer or driver called a manager-only endpoint). |
 | `404` | Missing restaurant/menu item, item not owned by the requested restaurant, item not in the cart, or missing/non-owned order. |
 | `409` | Duplicate restaurant/menu item/email; mixed-restaurant cart addition or checkout; unavailable/deactivated item; checkout with a closed restaurant, an unorderable item or a cart already saved as an order. |
 | `422` | Invalid input: a wrong type, a value out of range, a missing required field, an unknown or server-assigned field (`id`, `restaurant_id`), `null` in a `PATCH`, or malformed JSON. For `422` responses, `detail` is FastAPI's list of validation errors. |
@@ -469,7 +541,7 @@ data/restaurants.json
 
 The committed file contains four restaurant records with stable integer identifiers (two Pizza, one Mexican, one Japanese; one closed), so search and filters can be demonstrated.
 
-`data/customers.json` contains four accounts: two active customers, one deactivated customer and one manager. Passwords are stored only as salted PBKDF2-SHA256 hashes (`app/core/security.py`). The demo passwords are:
+`data/customers.json` contains five accounts, at least one per role: two active customers, one deactivated customer, one manager and one driver. Passwords are stored only as salted PBKDF2-SHA256 hashes (`app/core/security.py`). The demo passwords are:
 
 | Email | Password | Role | Active |
 | --- | --- | --- | --- |
@@ -477,6 +549,7 @@ The committed file contains four restaurant records with stable integer identifi
 | `ben.carter@example.com` | `Ben-demo-2026` | customer | yes |
 | `chloe.martin@example.com` | `Chloe-demo-2026` | customer | no |
 | `dev.patel@example.com` | `Dev-demo-2026` | manager | yes |
+| `eli.nguyen@example.com` | `Eli-demo-2026` | driver | yes |
 
 `data/carts.json` and `data/orders.json` complete the linked demo data. Ben has a historical order and an active restaurant-2 cart totaling 15.27; logging in as Ben allows an immediate checkout demo. Chloe's past order is retained after account deactivation. Ana has no carts or orders, so she can demonstrate a fresh workflow. Every customer, restaurant, menu-item and cart reference points to an existing record; order totals reflect saved snapshots rather than current menu prices.
 
@@ -502,16 +575,20 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_customers.py` | Customer registration, duplicate emails (case-insensitive), validation, password hashing, the repository and service, and committed data integrity. |
 | `tests/test_auth.py` | Login (valid, wrong password, unknown email, invalid body), tokens (expired, tampered, forged, malformed), `get_current_customer` (missing, invalid and expired tokens), and the `SECRET_KEY` setting. |
 | `tests/test_customer_update.py`, `tests/test_deactivation.py` | Profile changes, immutable/invalid fields, deactivation and invalidation of existing sessions. |
-| `tests/test_authorization.py` | Customer/manager permissions, 401/403 contracts, and ownership isolation. |
+| `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
+| `tests/test_order_lifecycle.py` | Order lifecycle endpoints. 6.2: allowed manager moves, `409` for every invalid move with `orders.json` unchanged, `422` for statuses not set there, the snapshot byte-for-byte unchanged, `403` for customers, drivers and deactivated accounts, `401`, `404`, and the OpenAPI entry. 6.3: customer cancels own `placed` order, manager cancels `placed`/`preparing`, `409` from `ready` on (customer: from `preparing` on), `404` for another customer's order, `403` driver/deactivated, the cancelled order still retrievable with its snapshot. 6.4: `GET /orders/all` newest first and filtered by status, `403`/`401` for everyone but managers, a manager reads any single order, customer routes still return only the caller's orders, and reads change nothing. 6.6: every allowed move and cancel through the API after a real checkout, representative invalid moves rejected with `orders.json` unchanged, and historical integrity: after a menu price/name change, a menu-item deactivation, a restaurant rename/close and a customer address change, delivered and cancelled orders still show their original items, prices, totals and address (customer and manager views). |
+| `tests/test_order_statuses.py` | Order statuses and the transition table (6.1): the table covers exactly `ORDER_STATUSES`, every allowed move passes, every other move (same status, backwards, skipping a step, leaving a final status) is refused with `409`, unknown statuses are rejected, saved `placed` orders still load, every status is accepted by the `Order` model, and no status string is written anywhere else in `app/`. |
+| `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. Report endpoints (8.3): 401 without a token, 403 for customers, drivers and deactivated accounts, 200 for the manager with data and with empty data, and the OpenAPI response shapes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |
 | `tests/test_concurrency.py` | Concurrent JSON changes, unique IDs, active-cart creation and one order per cart within one server process. |
 | `tests/test_demo_scenarios.py`, `tests/test_regressions.py` | Full subsystem/demo scenarios and reproductions of the checkout/cart race fixed in PR #95; restored through the 5.8 PR. |
 | `tests/test_workflow.py` | Five-file data consistency, the seeded checkout demo, and a new customer's registration → login → browsing → cart → checkout → order retrieval. |
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
-| `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. |
-| `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. |
+| `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, a report discarded after sign-out, and `canViewReports` for each role. |
+| `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. 6.5: status pills in order history and detail; the Cancel button only while `placed`, posting to `/orders/{id}/cancel` and rendering the returned order; a refused cancel shows the API message and reloads the order, dropping the button once it moved on; the order queue is managers-only with no request otherwise, offers only the allowed moves per status, sends `PATCH /orders/{id}/status` or the cancel call and reloads, filters by status, and shows a `409`. |
+| `tests/frontend/orders.test.mjs` | 6.5: status labels in lifecycle order, the next manager step for each status, which roles and statuses get a Cancel button, `canManageOrders` per role, and the paths, methods and bodies of the three order-management calls. |
 
 **Isolated test data:** `tests/conftest.py` copies all five JSON files into a fresh temporary folder before **every** test and sets their paths in `app.core.config`. Feature tests start with empty carts/orders; the seeded workflow test explicitly restores the representative history in its temporary directory. Tests can create and update freely without changing the committed data or affecting each other. Restart tests use separate copies through `DATA_DIR`.
 
@@ -578,7 +655,8 @@ Food-delivery-app/
 │   ├── index.js                    # navigation, restaurant browsing and manager form
 │   ├── api.mjs                     # HTTP, token/session state and backend errors
 │   ├── account.mjs                 # registration, sign-in and account forms
-│   ├── shopping.mjs                # menu/cart actions, checkout and order views
+│   ├── shopping.mjs                # menu/cart actions, checkout, order views and the order queue
+│   ├── orders.mjs                  # order status labels, which buttons to offer, order-management calls
 │   ├── shopping.css
 │   └── styles.css                  # page styles
 ├── scrum/

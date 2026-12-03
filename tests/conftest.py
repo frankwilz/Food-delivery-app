@@ -10,6 +10,7 @@ from app.main import app
 
 REAL_DATA = BASE_DIR / "data"
 MANAGER_ID = 4  # Dev Patel, the manager in data/customers.json
+DRIVER_ID = 5  # Eli Nguyen, the driver in data/customers.json
 
 
 DATA_FILES = {

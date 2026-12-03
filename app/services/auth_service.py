@@ -25,8 +25,10 @@ class InvalidTokenError(UnauthorizedError):
 
 
 class RoleRequiredError(ForbiddenError):
-    def __init__(self, role: str):
-        super().__init__(f"Only a {role} can do this")
+    def __init__(self, *roles: str):
+        # "Only a manager can do this", or "Only a manager or driver can do this" for several roles
+        allowed = roles[0] if len(roles) == 1 else f"{', '.join(roles[:-1])} or {roles[-1]}"
+        super().__init__(f"Only a {allowed} can do this")
 
 
 class AuthService:

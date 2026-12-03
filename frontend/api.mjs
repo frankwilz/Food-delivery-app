@@ -16,6 +16,11 @@ export class SessionChangedError extends Error {
   }
 }
 
+// Who may see the reports page. Mirrors REPORTING_ROLES in app/api/dependencies.py (#123: managers only);
+// the API still checks the role on every report request.
+export const REPORTING_ROLES = Object.freeze(["manager"]);
+export const canViewReports = (user) => REPORTING_ROLES.includes(user?.role);
+
 function normalizeBase(value) {
   const url = new URL(value.trim());
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -167,6 +172,10 @@ export function createApiClient({ baseURL, fetchImpl = globalThis.fetch, storage
       notify();
       return user;
     },
+    // Reports return the API's JSON unchanged, so money stays the exact string the API sent (e.g. "35.90").
+    revenueByRestaurant: () => send("/reports/revenue-by-restaurant"),
+    topItems: () => send("/reports/top-items"),
+    ordersByStatus: () => send("/reports/orders-by-status"),
     logout: () => clearSession(),
     setBaseURL(value) {
       const next = normalizeBase(value);

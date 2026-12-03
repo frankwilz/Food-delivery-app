@@ -25,6 +25,8 @@ REQUIRED_RULES = [
     "Orders are only created from a valid cart",
     "The cart is not cleared until the order is saved",
     "Relationships stay valid after restarts",
+    "Orders only move along the allowed transitions, and only the right account can make each move",
+    "A status change never rewrites the order's history",
 ]
 
 

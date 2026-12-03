@@ -1,6 +1,7 @@
-import { createApiClient } from "./api.mjs";
+import { canViewReports, createApiClient } from "./api.mjs";
 import { createAccountViews } from "./account.mjs";
 import { createShopping } from "./shopping.mjs";
+import { canManageOrders, statusLabel } from "./orders.mjs";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -223,6 +224,65 @@ async function showDetail(id, viewVersion) {
   }
 }
 
+// ---------- Reports (managers only) ----------
+
+function reportTable(caption, headings, rows, emptyText) {
+  const section = el("section", { class: "report" }, el("h2", {}, caption));
+  if (!rows.length) {
+    section.append(el("div", { class: "state" }, emptyText));
+    return section;
+  }
+  // The visible heading names the table for assistive technology too
+  section.append(el("table", { class: "report-table", "aria-label": caption },
+    el("thead", {}, el("tr", {}, headings.map(([label, numeric]) => el("th", { scope: "col", class: numeric ? "num" : "" }, label)))),
+    el("tbody", {}, rows.map((cells) => el("tr", {}, cells.map((cell, i) => el("td", { class: headings[i][1] ? "num" : "" }, String(cell))))))));
+  return section;
+}
+
+async function showReports(viewVersion) {
+  $("searchWrap").hidden = true;
+  app.textContent = "";
+  const back = () => el("a", { class: "back", href: "#/" }, "\u2190 All restaurants");
+  const { user, loading } = client.snapshot();
+  if (loading) {
+    app.append(el("div", { class: "state", role: "status" }, "Checking your sign-in…"));
+    return;
+  }
+  // The API refuses reports to everyone else anyway; this only avoids showing a page they cannot use
+  if (!canViewReports(user)) {
+    app.append(back(), el("h1", {}, "Reports"), el("div", { class: "state" },
+      "Reports are only available to managers. ",
+      user ? "" : el("a", { class: "text-link", href: "#/signin" }, "Sign in")));
+    return;
+  }
+  app.append(back(), el("h1", {}, "Reports"), el("div", { class: "state", role: "status" }, "Loading reports…"));
+  let revenue, items, statuses;
+  try {
+    [revenue, items, statuses] = await Promise.all([client.revenueByRestaurant(), client.topItems(), client.ordersByStatus()]);
+  } catch (err) {
+    if (viewVersion !== routeVersion || err.code === "SESSION_CHANGED") return;
+    app.textContent = "";
+    app.append(back(), el("h1", {}, "Reports"), el("div", { class: "state error", role: "alert" }, "Could not load the reports (" + err.message + ")."));
+    return;
+  }
+  if (viewVersion !== routeVersion) return;
+  const noOrders = statuses.every((row) => row.count === 0);
+  app.textContent = "";
+  app.append(back(), el("h1", {}, "Reports"),
+    el("p", { class: "muted" }, "Calculated from the orders as they were placed. Revenue counts delivered orders only; top items leave out cancelled orders."),
+    // Revenue is shown exactly as the API sent it (a 2-decimal string), never re-rounded here
+    reportTable("Revenue by restaurant", [["Restaurant"], ["Delivered orders", true], ["Revenue ($)", true]],
+      revenue.map((r) => [r.restaurant_name ?? `Restaurant ${r.restaurant_id}`, r.delivered_orders, r.revenue]),
+      "No delivered orders yet, so there is no revenue to report."),
+    reportTable("Top items", [["Item"], ["Restaurant ID", true], ["Quantity ordered", true]],
+      items.map((i) => [i.name, i.restaurant_id, i.quantity]),
+      "No items have been ordered yet."),
+    reportTable("Orders by status", [["Status"], ["Orders", true]],
+      statuses.map((s) => [statusLabel(s.status), s.count]),
+      "No order statuses to show."),
+    noOrders ? el("div", { class: "state" }, "No orders have been placed yet.") : "");
+}
+
 // ---------- Routing ----------
 const accountViews = createAccountViews({ app, el, client, onSignedIn: () => { location.hash = "#/"; } });
 const shopping = createShopping({ app, el, request, money, getUser: () => client.snapshot().user,
@@ -244,6 +304,8 @@ function route() {
   else if (location.hash === "#/account") accountViews.showAccount();
   else if (location.hash === "#/cart") shopping.showCart();
   else if (location.hash === "#/orders") shopping.showOrders();
+  else if (location.hash === "#/reports") showReports(viewVersion);
+  else if (location.hash === "#/order-queue") shopping.showOrderQueue();
   else if (order) shopping.showOrder(order[1]);
   else if (m) showDetail(m[1], viewVersion);
   else showHome(viewVersion);
@@ -377,7 +439,9 @@ client.subscribe(({ user, loading, error }) => {
       if (location.hash === "#/") route(); else location.hash = "#/";
       toast("Signed out");
     });
-    nav.append(el("a", { class: "account-link", href: "#/cart" }, "Cart"),
+    nav.append(canManageOrders(user) ? el("a", { class: "account-link", href: "#/order-queue" }, "Order queue") : "",
+      canViewReports(user) ? el("a", { class: "account-link", href: "#/reports" }, "Reports") : "",
+      el("a", { class: "account-link", href: "#/cart" }, "Cart"),
       el("a", { class: "account-link", href: "#/orders" }, "My orders"),
       el("a", { class: "account-link", href: "#/account" }, user.name), signout);
   } else if (!loading) {
@@ -389,7 +453,8 @@ client.subscribe(({ user, loading, error }) => {
   const restored = previousLoading && !loading;
   previousUserId = user?.id ?? null;
   previousLoading = loading;
-  const sessionView = /^(#\/(account|cart|orders)(\/|$)|#\/restaurant\/)/.test(location.hash);
+  // Views that depend on who is signed in are redrawn on login, logout and restore (reports re-check the role)
+  const sessionView = /^(#\/(account|cart|orders|order-queue|reports)(\/|$)|#\/restaurant\/)/.test(location.hash);
   if (started && sessionView && (identityChanged || restored)) route();
 });
 

@@ -6,11 +6,11 @@ import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import require_role
+from app.api.dependencies import require_roles
 from app.core.security import create_access_token
 from app.main import app
 
-ANA_ID, BEN_ID, CHLOE_DEACTIVATED_ID, MANAGER_ID = 1, 2, 3, 4
+ANA_ID, BEN_ID, CHLOE_DEACTIVATED_ID, MANAGER_ID, DRIVER_ID = 1, 2, 3, 4, 5
 
 
 def auth(customer_id: int) -> dict:
@@ -18,6 +18,7 @@ def auth(customer_id: int) -> dict:
 
 
 ANA, BEN, CHLOE, MANAGER = auth(ANA_ID), auth(BEN_ID), auth(CHLOE_DEACTIVATED_ID), auth(MANAGER_ID)
+DRIVER = auth(DRIVER_ID)
 
 NEW_RESTAURANT = {"name": "Kelowna Curry House", "cuisine": "Indian", "address": "55 Pandosy Street"}
 NEW_ITEM = {"name": "Garlic Bread", "price": 5.99, "category": "Appetizers"}
@@ -74,6 +75,17 @@ def test_manager_endpoints_return_403_for_a_customer(client, tmp_path, method, p
     before = data_files(tmp_path)
 
     response = call(client, method, path, body, ANA)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Only a manager can do this"}
+    assert data_files(tmp_path) == before
+
+
+@pytest.mark.parametrize("method, path, body", MANAGER_ENDPOINTS)
+def test_manager_endpoints_return_403_for_a_driver(client, tmp_path, method, path, body):
+    before = data_files(tmp_path)
+
+    response = call(client, method, path, body, DRIVER)
 
     assert response.status_code == 403
     assert response.json() == {"detail": "Only a manager can do this"}
@@ -181,7 +193,7 @@ def test_customer_endpoints_take_no_customer_id_from_the_client(client):
                 assert not names & {"customer_id", "id"}, path
 
 
-# --- require_role ---
+# --- require_roles ---
 
 
 @pytest.fixture
@@ -189,7 +201,11 @@ def role_client():
     router = APIRouter()
 
     @router.get("/test-only/manager")
-    def manager_only(account: dict = Depends(require_role("manager"))):
+    def manager_only(account: dict = Depends(require_roles("manager"))):
+        return {"id": account["id"]}
+
+    @router.get("/test-only/manager-or-driver")
+    def manager_or_driver(account: dict = Depends(require_roles("manager", "driver"))):
         return {"id": account["id"]}
 
     routes_before = list(app.router.routes)
@@ -198,13 +214,33 @@ def role_client():
     app.router.routes[:] = routes_before
 
 
-def test_require_role_returns_the_account(role_client):
+def test_require_roles_returns_the_account(role_client):
     assert role_client.get("/test-only/manager", headers=MANAGER).json() == {"id": MANAGER_ID}
 
 
-def test_require_role_refuses_other_roles_and_missing_tokens(role_client):
+def test_require_roles_refuses_other_roles_and_missing_tokens(role_client):
     assert role_client.get("/test-only/manager", headers=ANA).status_code == 403
+    assert role_client.get("/test-only/manager", headers=DRIVER).status_code == 403
     assert role_client.get("/test-only/manager").status_code == 401
+
+
+def test_require_roles_lets_through_any_of_several_roles(role_client):
+    assert role_client.get("/test-only/manager-or-driver", headers=MANAGER).json() == {"id": MANAGER_ID}
+    assert role_client.get("/test-only/manager-or-driver", headers=DRIVER).json() == {"id": DRIVER_ID}
+
+
+def test_require_roles_with_several_roles_names_them_all_when_refusing(role_client):
+    response = role_client.get("/test-only/manager-or-driver", headers=ANA)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Only a manager or driver can do this"}
+    assert role_client.get("/test-only/manager-or-driver").status_code == 401
+    assert role_client.get("/test-only/manager-or-driver", headers=CHLOE).status_code == 403
+
+
+def test_require_roles_needs_at_least_one_role():
+    with pytest.raises(ValueError):
+        require_roles()
 
 
 def test_role_errors_are_documented(client):

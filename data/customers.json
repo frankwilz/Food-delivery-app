@@ -34,5 +34,14 @@
         "delivery_address": "1450 Water Street, Kelowna",
         "role": "manager",
         "is_active": true
+    },
+    {
+        "id": 5,
+        "name": "Eli Nguyen",
+        "email": "eli.nguyen@example.com",
+        "password_hash": "pbkdf2_sha256$600000$3742610297e040f994e68e9f69a9b20f$6fdf03e785ff4113be7970a9a782795c865dab9ad99f6f0cab77f1041b9f8ed9",
+        "delivery_address": "2090 Harvey Avenue, Kelowna",
+        "role": "driver",
+        "is_active": true
     }
 ]

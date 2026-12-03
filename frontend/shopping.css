@@ -19,8 +19,23 @@
 .order-line { display: flex; justify-content: space-between; gap: 1rem; }
 .menu-actions .unavailable, .shopping-panel .unavailable { color: var(--danger); font-size: .9rem; }
 .muted { color: var(--muted); }
+.order-card-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.order-card-foot { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; padding-top: .75rem; border-top: 1px solid var(--line); }
+.order-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.order-actions p { margin: 0; }
+article.order-card:hover { border-color: var(--line); }
+.order-list > .order-card .order-lines { padding: .75rem 0; }
+/* Order status pill: the same shape as .demo-pill, one colour per status from the site palette */
+.status-pill { display: inline-block; white-space: nowrap; border: 1px solid transparent; border-radius: 999px; padding: 4px 10px; font-size: 10px; font-weight: 800; letter-spacing: .03em; text-transform: uppercase; vertical-align: middle; }
+.status-placed { background: var(--accent); color: var(--ink); }
+.status-preparing { background: #fff1da; border-color: #efd7b4; color: #8b5d22; }
+.status-ready { background: #e3f1e8; border-color: #bcdcc8; color: #287253; }
+.status-out_for_delivery { background: var(--ink); color: #fff; }
+.status-delivered { background: var(--bg); border-color: var(--line); color: var(--ink); }
+.status-cancelled { background: var(--bg); border-color: var(--line); color: var(--closed); text-decoration: line-through; }
 @media (max-width: 650px) {
   .cart-line { grid-template-columns: 1fr auto; }
   .cart-line > :first-child { grid-column: 1 / -1; }
   .order-line { flex-wrap: wrap; }
+  .order-card-head { flex-wrap: wrap; }
 }
