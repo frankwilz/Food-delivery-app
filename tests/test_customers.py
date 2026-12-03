@@ -35,7 +35,7 @@ def test_register_customer_returns_201_and_the_new_customer(client):
 
     assert response.status_code == 201
     assert response.json() == {
-        "id": 5,
+        "id": 6,  # highest committed id (5) + 1
         "name": "Jordan Lee",
         "email": "jordan.lee@example.com",
         "delivery_address": "1200 Academy Way, Kelowna",
@@ -48,8 +48,8 @@ def test_register_customer_is_saved_to_the_file(client, tmp_path):
     client.post("/customers", json=VALID_CUSTOMER)
 
     customers = stored_customers(tmp_path)
-    assert len(customers) == 5
-    assert customers[-1]["id"] == 5
+    assert len(customers) == 6
+    assert customers[-1]["id"] == 6
     assert customers[-1]["email"] == "jordan.lee@example.com"
 
 
@@ -97,6 +97,7 @@ def test_register_email_of_deactivated_account_is_still_taken(client):
         {**VALID_CUSTOMER, "name": 123},
         {**VALID_CUSTOMER, "id": 99},  # server-assigned
         {**VALID_CUSTOMER, "role": "manager"},  # cannot self-register as a manager
+        {**VALID_CUSTOMER, "role": "driver"},  # or as a driver
         {**VALID_CUSTOMER, "is_active": False},
         {**VALID_CUSTOMER, "password_hash": "anything"},
     ],
@@ -168,7 +169,7 @@ def test_repository_create_assigns_next_id(tmp_path):
 
     created = repository.create({"name": "X", "email": "x@example.com"})
 
-    assert created["id"] == 5
+    assert created["id"] == 6
     assert repository.get_by_email("X@EXAMPLE.COM") == created
 
 
@@ -183,7 +184,7 @@ def test_repository_get_by_email_returns_none_when_missing(tmp_path):
 
 def test_committed_customer_data_is_valid():
     """data/customers.json has valid, uniquely identified customers with hashed passwords:
-    at least 2 active customers, 1 deactivated customer and 1 manager."""
+    at least 2 active customers, 1 deactivated customer, 1 manager and 1 driver."""
     customers = json.loads((BASE_DIR / "data" / "customers.json").read_text(encoding="utf-8"))
 
     for customer in customers:
@@ -195,6 +196,7 @@ def test_committed_customer_data_is_valid():
     assert sum(c["role"] == "customer" and c["is_active"] for c in customers) >= 2
     assert sum(c["role"] == "customer" and not c["is_active"] for c in customers) >= 1
     assert sum(c["role"] == "manager" for c in customers) >= 1
+    assert sum(c["role"] == "driver" and c["is_active"] for c in customers) >= 1
 
 
 def test_customer_error_responses_are_documented(client):
@@ -230,9 +232,11 @@ def test_get_me_returns_the_signed_in_customer(client):
 def test_get_me_returns_whoever_the_token_belongs_to(client):
     ben = client.get("/customers/me", headers=login(client, "ben.carter@example.com", "Ben-demo-2026"))
     manager = client.get("/customers/me", headers=login(client, "dev.patel@example.com", "Dev-demo-2026"))
+    driver = client.get("/customers/me", headers=login(client, "eli.nguyen@example.com", "Eli-demo-2026"))
 
     assert (ben.json()["id"], ben.json()["role"]) == (2, "customer")
     assert (manager.json()["id"], manager.json()["role"]) == (4, "manager")
+    assert (driver.json()["id"], driver.json()["role"]) == (5, "driver")
 
 
 def test_get_me_never_returns_the_password_hash(client):
@@ -248,7 +252,7 @@ def test_get_me_works_for_a_newly_registered_customer(client):
     response = client.get("/customers/me", headers=login(client, VALID_CUSTOMER["email"], VALID_CUSTOMER["password"]))
 
     assert response.status_code == 200
-    assert response.json()["id"] == 5
+    assert response.json()["id"] == 6
     assert response.json()["email"] == "jordan.lee@example.com"
 
 
