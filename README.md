@@ -551,7 +551,21 @@ The committed file contains four restaurant records with stable integer identifi
 | `dev.patel@example.com` | `Dev-demo-2026` | manager | yes |
 | `eli.nguyen@example.com` | `Eli-demo-2026` | driver | yes |
 
-`data/carts.json` and `data/orders.json` complete the linked demo data. Ben has a historical order and an active restaurant-2 cart totaling 15.27; logging in as Ben allows an immediate checkout demo. Chloe's past order is retained after account deactivation. Ana has no carts or orders, so she can demonstrate a fresh workflow. Every customer, restaurant, menu-item and cart reference points to an existing record; order totals reflect saved snapshots rather than current menu prices.
+`data/carts.json` and `data/orders.json` complete the linked demo data. Every order has its own checked-out cart, and there is an order in every status:
+
+| Order | Customer | Restaurant | Status | Total | Shows |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Ben | Boston Pizza | `placed` | 35.97 | An M2 order, saved before statuses existed |
+| 2 | Chloe | Taco Bell | `placed` | 6.49 | Kept after the account was deactivated |
+| 3 | Ben | Boston Pizza | `delivered` | 45.97 | Revenue; Pepperoni at its old price of 15.99 (the snapshot, not today's 16.99) |
+| 4 | Chloe | Taco Bell | `delivered` | 24.05 | Revenue from a now-deactivated customer |
+| 5 | Ben | Taco Bell | `delivered` | 12.98 | Revenue |
+| 6 | Ben | Boston Pizza | `cancelled` | 27.98 | Left out of revenue and top items |
+| 7 | Ben | Boston Pizza | `out_for_delivery` | 26.48 | An order on its way |
+| 8 | Ben | Taco Bell | `ready` | 6.87 | Waiting for a driver |
+| 9 | Ben | Boston Pizza | `preparing` | 13.99 | Can still be cancelled |
+
+With this data the manager's reports are not empty: revenue is 45.97 (Boston Pizza) and 37.03 (Taco Bell), Crunchwrap Supreme is the most-ordered item, and every status has at least one order. Ben also has an active restaurant-2 cart totaling 15.27, so logging in as Ben allows an immediate checkout demo. Ana has no carts or orders, so she can demonstrate a fresh workflow. Deliveries for orders 3–5 and 7 will be added with `deliveries.json` (#129). Every customer, restaurant, menu-item and cart reference points to an existing record; order totals reflect saved snapshots rather than current menu prices.
 
 ## Tests
 

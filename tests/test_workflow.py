@@ -10,6 +10,8 @@ import pytest
 from data_consistency import load_and_check
 
 from app.core.config import BASE_DIR
+from app.core.security import create_access_token
+from app.schemas.order import ORDER_STATUSES
 
 DATA = BASE_DIR / "data"
 
@@ -43,14 +45,29 @@ def test_representative_data_supports_a_real_login_and_checkout(client, seeded_d
     assert cart.json()["total"] == 15.27
     history = client.get("/orders", headers=headers)
     assert history.status_code == 200
-    assert [order["id"] for order in history.json()] == [1]
+    # Ben's past orders (9.4), newest first: one in each status from placed to delivered, plus a cancelled one
+    assert [order["id"] for order in history.json()] == [9, 8, 7, 6, 5, 3, 1]
 
     checkout = client.post("/checkout", headers=headers)
     assert checkout.status_code == 201
     order = checkout.json()
-    assert (order["id"], order["cart_id"], order["total"]) == (3, 3, 15.27)
+    assert (order["id"], order["cart_id"], order["total"], order["status"]) == (10, 3, 15.27, "placed")
     assert client.get(f"/orders/{order['id']}", headers=headers).json() == order
-    assert [row["id"] for row in client.get("/orders", headers=headers).json()] == [3, 1]
+    assert [row["id"] for row in client.get("/orders", headers=headers).json()] == [10, 9, 8, 7, 6, 5, 3, 1]
+
+
+def test_representative_orders_cover_every_status_and_non_empty_reports(client, seeded_demo):
+    """9.4 (#140): the committed orders can demonstrate every status and all three reports."""
+    data = load_and_check(DATA)
+    statuses = {order["status"] for order in data["orders"].values()}
+    assert statuses == set(ORDER_STATUSES)
+
+    manager = {"Authorization": f"Bearer {create_access_token(4)}"}
+    revenue = client.get("/reports/revenue-by-restaurant", headers=manager).json()
+    assert [(row["restaurant_id"], row["revenue"]) for row in revenue] == [(1, "45.97"), (2, "37.03")]
+    assert client.get("/reports/top-items", headers=manager).json()[0]["name"] == "Crunchwrap Supreme"
+    counts = client.get("/reports/orders-by-status", headers=manager).json()
+    assert all(row["count"] > 0 for row in counts)
 
 
 def test_full_customer_to_order_workflow(client):

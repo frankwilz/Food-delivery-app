@@ -45,9 +45,98 @@
     },
     {
         "id": 4,
-        "customer_id": 1,
-        "restaurant_id": null,
-        "items": [],
-        "status": "active"
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+            {
+                "menu_item_id": 1,
+                "quantity": 2
+            },
+            {
+                "menu_item_id": 3,
+                "quantity": 1
+            }
+        ],
+        "status": "checked_out"
+    },
+    {
+        "id": 5,
+        "customer_id": 3,
+        "restaurant_id": 2,
+        "items": [
+            {
+                "menu_item_id": 4,
+                "quantity": 3
+            },
+            {
+                "menu_item_id": 5,
+                "quantity": 2
+            }
+        ],
+        "status": "checked_out"
+    },
+    {
+        "id": 6,
+        "customer_id": 2,
+        "restaurant_id": 2,
+        "items": [
+            {
+                "menu_item_id": 4,
+                "quantity": 2
+            }
+        ],
+        "status": "checked_out"
+    },
+    {
+        "id": 7,
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+            {
+                "menu_item_id": 3,
+                "quantity": 2
+            }
+        ],
+        "status": "checked_out"
+    },
+    {
+        "id": 8,
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+            {
+                "menu_item_id": 2,
+                "quantity": 1
+            },
+            {
+                "menu_item_id": 1,
+                "quantity": 1
+            }
+        ],
+        "status": "checked_out"
+    },
+    {
+        "id": 9,
+        "customer_id": 2,
+        "restaurant_id": 2,
+        "items": [
+            {
+                "menu_item_id": 5,
+                "quantity": 3
+            }
+        ],
+        "status": "checked_out"
+    },
+    {
+        "id": 10,
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+            {
+                "menu_item_id": 3,
+                "quantity": 1
+            }
+        ],
+        "status": "checked_out"
     }
 ]
