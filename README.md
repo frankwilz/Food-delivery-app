@@ -143,6 +143,7 @@ The page must be served on port `5500`, either from `localhost` or `127.0.0.1`. 
 4. Open **Cart** to update quantities, remove items or clear the cart. Item prices, line totals, subtotal and total come from API responses.
 5. Check the delivery address and click **Place order**. The confirmation shows the saved items, prices, total, address and status. **My orders** opens your order history and saved details.
 6. Refresh to restore your session and retrieve the saved data. **Sign out** removes the token from this browser tab; changing the API address also signs you out. Expired or deactivated sessions show the API's error and require signing in again.
+7. **Reports (managers only):** sign in as `dev.patel@example.com` and a **Reports** link appears in the header (`#/reports`). It shows the three [reports](#reports) as tables, each with its own empty state. Revenue is shown exactly as the API returns it (a 2-decimal string), and an API error is displayed on the page. The link is hidden for customers and drivers, and opening `#/reports` without the manager role shows a "managers only" message. The role is checked again on every sign-in, sign-out and session restore; the API also refuses reports to other roles (`403`).
 
 Only the token is retained in `sessionStorage`, keyed by API address; profiles are fetched from `/customers/me`. Passwords are not persisted. The backend enforces ownership and roles on every protected request. Use a temporary `DATA_DIR` for browser demos as shown below.
 
@@ -542,7 +543,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_demo_scenarios.py`, `tests/test_regressions.py` | Full subsystem/demo scenarios and reproductions of the checkout/cart race fixed in PR #95; restored through the 5.8 PR. |
 | `tests/test_workflow.py` | Five-file data consistency, the seeded checkout demo, and a new customer's registration → login → browsing → cart → checkout → order retrieval. |
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
-| `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. |
+| `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, a report discarded after sign-out, and `canViewReports` for each role. |
 | `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. |
 
 **Isolated test data:** `tests/conftest.py` copies all five JSON files into a fresh temporary folder before **every** test and sets their paths in `app.core.config`. Feature tests start with empty carts/orders; the seeded workflow test explicitly restores the representative history in its temporary directory. Tests can create and update freely without changing the committed data or affecting each other. Restart tests use separate copies through `DATA_DIR`.

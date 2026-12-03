@@ -143,6 +143,14 @@ fieldset { display: grid; gap: 15px; min-width: 0; border: 0; padding: 0; margin
 fieldset .btn { justify-self: start; }
 .state { background: var(--card); border: 1px dashed #d8ccbe; border-radius: 18px; padding: 35px 20px; text-align: center; color: var(--muted); font-size: 14px; }
 .state.error { color: var(--danger); border-color: var(--danger); }
+
+/* Reports page (managers only) */
+.report-table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; font-size: 14px; }
+.report-table th, .report-table td { padding: 11px 16px; text-align: left; border-bottom: 1px solid var(--line); }
+.report-table th { font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); background: var(--bg); }
+.report-table tbody tr:last-child td { border-bottom: 0; }
+.report-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.report + .state { margin-top: 24px; }
 .skeleton { height: 300px; border-radius: 19px; background: linear-gradient(90deg, #eee7dc 25%, #f6f1e9 50%, #eee7dc 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite linear; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 dialog { border: 1px solid var(--line); border-radius: 24px; padding: 0; width: min(460px, 92vw); max-height: calc(100svh - 40px); overflow: auto; box-shadow: 0 20px 60px rgba(45,28,13,.2); }
