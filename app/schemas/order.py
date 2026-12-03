@@ -4,9 +4,18 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 # Every order status, in lifecycle order: placed → preparing → ready → out_for_delivery → delivered,
-# with cancelled as the way out. The one list the rest of the code (e.g. the reports) uses.
-# #116 will widen `Order.status` below to this set and add the transition table.
-ORDER_STATUSES = ("placed", "preparing", "ready", "out_for_delivery", "delivered", "cancelled")
+# with cancelled as the way out. Code refers to these names, never to the strings themselves.
+# The allowed moves between them are ORDER_TRANSITIONS in app/services/order_service.py.
+PLACED = "placed"
+PREPARING = "preparing"
+READY = "ready"
+OUT_FOR_DELIVERY = "out_for_delivery"
+DELIVERED = "delivered"
+CANCELLED = "cancelled"
+
+ORDER_STATUSES = (PLACED, PREPARING, READY, OUT_FOR_DELIVERY, DELIVERED, CANCELLED)
+
+OrderStatus = Literal[ORDER_STATUSES]
 
 
 class OrderItem(BaseModel):
@@ -31,5 +40,10 @@ class Order(BaseModel):
     subtotal: float = Field(description="Sum of the line totals.")
     total: float = Field(description="Amount paid. Equals the subtotal (no delivery fee or tax yet).")
     delivery_address: str = Field(description="The customer's delivery address at checkout.")
-    status: Literal["placed"] = Field(description="Always `placed` for now.")
+    status: OrderStatus = Field(
+        description=(
+            "Where the order is in its lifecycle: `placed` → `preparing` → `ready` → `out_for_delivery` → "
+            "`delivered`, or `cancelled` from `placed` or `preparing`. Every new order starts as `placed`."
+        )
+    )
     created_at: datetime = Field(description="When the order was placed (UTC).")

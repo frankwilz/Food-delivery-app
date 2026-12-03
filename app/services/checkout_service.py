@@ -6,6 +6,7 @@ from app.repositories.json_repository import transaction
 from app.repositories.order_repository import OrderRepository
 from app.repositories.restaurant_repository import RestaurantRepository
 from app.schemas.cart import MAX_QUANTITY
+from app.schemas.order import PLACED
 from app.services.cart_service import CartService, DifferentRestaurantError
 from app.services.customer_service import CustomerService
 from app.services.menu_service import MenuService
@@ -91,7 +92,7 @@ class CheckoutService:
             **self.calculate_totals(cart, menu_items),
             # A snapshot, so a later profile change does not move a past delivery
             "delivery_address": customer["delivery_address"],
-            "status": "placed",
+            "status": PLACED,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
