@@ -431,3 +431,118 @@ def test_openapi_documents_the_manager_reads():
     assert status_param["required"] is False
     assert operation["responses"]["200"]["content"]["application/json"]["schema"]["items"]["$ref"].endswith("/Order")
     assert "manager" in schema["paths"]["/orders/{order_id}"]["get"]["description"]
+
+
+# --- 6.6 (#121): transitions end to end, and historical integrity ---
+
+
+def checkout(client, headers, items: dict[int, int]) -> dict:
+    """Place a real order through the API: add each menu item, then check out."""
+    for menu_item_id, quantity in items.items():
+        response = client.post("/cart/items", json={"menu_item_id": menu_item_id, "quantity": quantity}, headers=headers)
+        assert response.status_code == 200
+    response = client.post("/checkout", headers=headers)
+    assert response.status_code == 201
+    return response.json()
+
+
+def test_every_manager_move_succeeds_through_the_api(client):
+    order = checkout(client, ANA, {1: 1})
+    for status in (PREPARING, READY):
+        response = client.patch(f"/orders/{order['id']}/status", json={"status": status}, headers=MANAGER)
+        assert response.status_code == 200 and response.json()["status"] == status
+    assert client.get(f"/orders/{order['id']}", headers=ANA).json()["status"] == READY
+
+
+@pytest.mark.parametrize(
+    "steps, who",
+    [([], ANA), ([], MANAGER), ([PREPARING], MANAGER)],
+    ids=["customer-placed", "manager-placed", "manager-preparing"],
+)
+def test_every_allowed_cancel_succeeds_through_the_api(client, steps, who):
+    order = checkout(client, ANA, {1: 1})
+    for status in steps:
+        client.patch(f"/orders/{order['id']}/status", json={"status": status}, headers=MANAGER)
+    response = client.post(f"/orders/{order['id']}/cancel", headers=who)
+    assert response.status_code == 200 and response.json()["status"] == CANCELLED
+
+
+@pytest.mark.parametrize(
+    "steps, request_args",
+    [
+        ([], ("patch", "/status", {"status": READY})),  # skip preparing
+        ([PREPARING, READY], ("patch", "/status", {"status": PREPARING})),  # backwards
+        ([PREPARING, READY], ("post", "/cancel", None)),  # too late to cancel
+        ([PREPARING], ("post", "/cancel", "customer")),  # too late for the customer
+    ],
+    ids=["skip-a-step", "backwards", "cancel-ready", "customer-cancel-preparing"],
+)
+def test_representative_invalid_moves_are_rejected_through_the_api(client, tmp_path, steps, request_args):
+    order = checkout(client, ANA, {1: 1})
+    for status in steps:
+        client.patch(f"/orders/{order['id']}/status", json={"status": status}, headers=MANAGER)
+    method, suffix, body = request_args
+    before = orders_bytes(tmp_path)
+    headers = ANA if body == "customer" else MANAGER
+    kwargs = {"json": body} if isinstance(body, dict) else {}
+    response = getattr(client, method)(f"/orders/{order['id']}{suffix}", headers=headers, **kwargs)
+    assert response.status_code == 409
+    assert orders_bytes(tmp_path) == before
+
+
+def history_after_changes(client, tmp_path) -> tuple[list[dict], list[dict]]:
+    """Ana's orders before and after the menu, restaurant and profile all change.
+
+    Order 1 was delivered (the delivery workflow is epic 7, so it is written directly); order 2 is
+    placed through the API and then cancelled.
+    """
+    # cart_id 100: not the id of the cart Ana is about to fill, so checkout sees a fresh cart
+    write_orders(tmp_path, [order_record(1, status=DELIVERED, cart_id=100, updated_at="2026-12-01T13:00:00+00:00")])
+    cancelled = checkout(client, ANA, {1: 2, 2: 1})
+    assert client.post(f"/orders/{cancelled['id']}/cancel", headers=ANA).status_code == 200
+    before = client.get("/orders", headers=ANA).json()
+
+    # Everything an order refers to changes afterwards
+    assert client.patch("/restaurants/1/menu/1", json={"price": 99.99, "name": "Renamed Pizza"}, headers=MANAGER).status_code == 200
+    assert client.delete("/restaurants/1/menu/2", headers=MANAGER).status_code == 200  # item deactivated
+    assert client.patch("/restaurants/1", json={"name": "New Owner Pizza", "is_open": False}, headers=MANAGER).status_code == 200
+    assert client.patch("/customers/me", json={"delivery_address": "500 New Street"}, headers=ANA).status_code == 200
+
+    return before, client.get("/orders", headers=ANA).json()
+
+
+def test_delivered_and_cancelled_orders_keep_their_history(client, tmp_path):
+    before, after = history_after_changes(client, tmp_path)
+    assert {order["status"] for order in after} == {DELIVERED, CANCELLED}
+    # Items, names, prices, totals, address and status: all exactly as they were
+    assert after == before
+
+
+def test_history_keeps_the_original_items_prices_address_and_total(client, tmp_path):
+    _, after = history_after_changes(client, tmp_path)
+    cancelled = next(order for order in after if order["status"] == CANCELLED)
+    assert [(line["name"], line["unit_price"], line["quantity"]) for line in cancelled["items"]] == [
+        ("Pepperoni Pizza", 16.99, 2),
+        ("Caesar Salad", 9.49, 1),
+    ]
+    assert cancelled["total"] == 43.47
+    assert cancelled["delivery_address"] != "500 New Street"
+    delivered = next(order for order in after if order["status"] == DELIVERED)
+    assert (delivered["items"][0]["name"], delivered["total"], delivered["delivery_address"]) == (
+        "Pepperoni Pizza",
+        33.98,
+        "1 Demo Street",
+    )
+
+
+def test_manager_view_of_history_is_unchanged_too(client, tmp_path):
+    before, _ = history_after_changes(client, tmp_path)
+    by_id = {order["id"]: order for order in client.get("/orders/all", headers=MANAGER).json()}
+    assert [by_id[order["id"]] for order in before] == before
+
+
+def test_a_status_change_after_a_price_change_keeps_the_checkout_price(client):
+    order = checkout(client, ANA, {1: 1})
+    client.patch("/restaurants/1/menu/1", json={"price": 50}, headers=MANAGER)
+    moved = client.patch(f"/orders/{order['id']}/status", json={"status": PREPARING}, headers=MANAGER).json()
+    assert (moved["items"], moved["total"]) == (order["items"], order["total"])
