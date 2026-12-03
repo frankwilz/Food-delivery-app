@@ -1,6 +1,7 @@
 import { canViewReports, createApiClient } from "./api.mjs";
 import { createAccountViews } from "./account.mjs";
 import { createShopping } from "./shopping.mjs";
+import { canManageOrders, statusLabel } from "./orders.mjs";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -224,7 +225,6 @@ async function showDetail(id, viewVersion) {
 }
 
 // ---------- Reports (managers only) ----------
-const STATUS_LABELS = { placed: "Placed", preparing: "Preparing", ready: "Ready", out_for_delivery: "Out for delivery", delivered: "Delivered", cancelled: "Cancelled" };
 
 function reportTable(caption, headings, rows, emptyText) {
   const section = el("section", { class: "report" }, el("h2", {}, caption));
@@ -278,7 +278,7 @@ async function showReports(viewVersion) {
       items.map((i) => [i.name, i.restaurant_id, i.quantity]),
       "No items have been ordered yet."),
     reportTable("Orders by status", [["Status"], ["Orders", true]],
-      statuses.map((s) => [STATUS_LABELS[s.status] ?? s.status, s.count]),
+      statuses.map((s) => [statusLabel(s.status), s.count]),
       "No order statuses to show."),
     noOrders ? el("div", { class: "state" }, "No orders have been placed yet.") : "");
 }
@@ -305,6 +305,7 @@ function route() {
   else if (location.hash === "#/cart") shopping.showCart();
   else if (location.hash === "#/orders") shopping.showOrders();
   else if (location.hash === "#/reports") showReports(viewVersion);
+  else if (location.hash === "#/order-queue") shopping.showOrderQueue();
   else if (order) shopping.showOrder(order[1]);
   else if (m) showDetail(m[1], viewVersion);
   else showHome(viewVersion);
@@ -438,7 +439,8 @@ client.subscribe(({ user, loading, error }) => {
       if (location.hash === "#/") route(); else location.hash = "#/";
       toast("Signed out");
     });
-    nav.append(canViewReports(user) ? el("a", { class: "account-link", href: "#/reports" }, "Reports") : "",
+    nav.append(canManageOrders(user) ? el("a", { class: "account-link", href: "#/order-queue" }, "Order queue") : "",
+      canViewReports(user) ? el("a", { class: "account-link", href: "#/reports" }, "Reports") : "",
       el("a", { class: "account-link", href: "#/cart" }, "Cart"),
       el("a", { class: "account-link", href: "#/orders" }, "My orders"),
       el("a", { class: "account-link", href: "#/account" }, user.name), signout);
@@ -452,7 +454,7 @@ client.subscribe(({ user, loading, error }) => {
   previousUserId = user?.id ?? null;
   previousLoading = loading;
   // Views that depend on who is signed in are redrawn on login, logout and restore (reports re-check the role)
-  const sessionView = /^(#\/(account|cart|orders|reports)(\/|$)|#\/restaurant\/)/.test(location.hash);
+  const sessionView = /^(#\/(account|cart|orders|order-queue|reports)(\/|$)|#\/restaurant\/)/.test(location.hash);
   if (started && sessionView && (identityChanged || restored)) route();
 });
 

@@ -70,7 +70,7 @@ The API is available at `http://127.0.0.1:8000`. The committed starter catalog h
 
 ## Run the Frontend
 
-The frontend is a single page that calls the REST API with `fetch`. `index.js` handles browsing/navigation, `api.mjs` handles HTTP/session state, `account.mjs` renders account forms, and `shopping.mjs` renders ordering views. It has no build step or third-party JavaScript dependencies.
+The frontend is a single page that calls the REST API with `fetch`. `index.js` handles browsing/navigation, `api.mjs` handles HTTP/session state, `account.mjs` renders account forms, and `shopping.mjs` renders ordering views and the manager order queue, and `orders.mjs` holds the order status labels and the order-management API calls. It has no build step or third-party JavaScript dependencies.
 
 ### Launch the updated website in VS Code
 
@@ -144,6 +144,8 @@ The page must be served on port `5500`, either from `localhost` or `127.0.0.1`. 
 5. Check the delivery address and click **Place order**. The confirmation shows the saved items, prices, total, address and status. **My orders** opens your order history and saved details.
 6. Refresh to restore your session and retrieve the saved data. **Sign out** removes the token from this browser tab; changing the API address also signs you out. Expired or deactivated sessions show the API's error and require signing in again.
 7. **Reports (managers only):** sign in as `dev.patel@example.com` and a **Reports** link appears in the header (`#/reports`). It shows the three [reports](#reports) as tables, each with its own empty state. Revenue is shown exactly as the API returns it (a 2-decimal string), and an API error is displayed on the page. The link is hidden for customers and drivers, and opening `#/reports` without the manager role shows a "managers only" message. The role is checked again on every sign-in, sign-out and session restore; the API also refuses reports to other roles (`403`).
+8. **Order status and cancelling (6.5):** every order in **My orders** and on its detail page shows its status as a coloured pill. While an order is still `placed`, its detail page has a **Cancel order** button; it disappears once the restaurant starts preparing. If the API refuses (for example the order moved on in the meantime, `409`), its message is shown next to the button and the page reloads the order, so it shows the current status (and no button if it can no longer be cancelled).
+9. **Order queue (managers only):** signed in as `dev.patel@example.com`, an **Order queue** link appears in the header (`#/order-queue`). It lists every customer's orders, newest first, with chips to filter by status (**All orders**, **Placed**, **Preparing** …). Each order offers only its next allowed kitchen step (**Mark preparing**, **Mark ready**) and **Cancel order** while it is `placed` or `preparing`; `ready` and later show no buttons, since delivery moves them on. After each action the queue reloads from the API; a `409` or `403` is shown above the list. Customers and drivers do not see the link, and opening `#/order-queue` shows a "managers only" message without calling the API.
 
 Only the token is retained in `sessionStorage`, keyed by API address; profiles are fetched from `/customers/me`. Passwords are not persisted. The backend enforces ownership and roles on every protected request. Use a temporary `DATA_DIR` for browser demos as shown below.
 
@@ -585,7 +587,8 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_workflow.py` | Five-file data consistency, the seeded checkout demo, and a new customer's registration → login → browsing → cart → checkout → order retrieval. |
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
 | `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, a report discarded after sign-out, and `canViewReports` for each role. |
-| `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. |
+| `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. 6.5: status pills in order history and detail; the Cancel button only while `placed`, posting to `/orders/{id}/cancel` and rendering the returned order; a refused cancel shows the API message and reloads the order, dropping the button once it moved on; the order queue is managers-only with no request otherwise, offers only the allowed moves per status, sends `PATCH /orders/{id}/status` or the cancel call and reloads, filters by status, and shows a `409`. |
+| `tests/frontend/orders.test.mjs` | 6.5: status labels in lifecycle order, the next manager step for each status, which roles and statuses get a Cancel button, `canManageOrders` per role, and the paths, methods and bodies of the three order-management calls. |
 
 **Isolated test data:** `tests/conftest.py` copies all five JSON files into a fresh temporary folder before **every** test and sets their paths in `app.core.config`. Feature tests start with empty carts/orders; the seeded workflow test explicitly restores the representative history in its temporary directory. Tests can create and update freely without changing the committed data or affecting each other. Restart tests use separate copies through `DATA_DIR`.
 
@@ -652,7 +655,8 @@ Food-delivery-app/
 │   ├── index.js                    # navigation, restaurant browsing and manager form
 │   ├── api.mjs                     # HTTP, token/session state and backend errors
 │   ├── account.mjs                 # registration, sign-in and account forms
-│   ├── shopping.mjs                # menu/cart actions, checkout and order views
+│   ├── shopping.mjs                # menu/cart actions, checkout, order views and the order queue
+│   ├── orders.mjs                  # order status labels, which buttons to offer, order-management calls
 │   ├── shopping.css
 │   └── styles.css                  # page styles
 ├── scrum/

@@ -109,7 +109,7 @@ test('order confirmation displays stored snapshots and API totals without readin
   await screen.shopping.showOrder(42);
   assert.deepEqual(screen.calls.map(call => call.path), ['/orders/42']);
   assert.match(screen.app.textContent, /99 Saved Street/);
-  assert.match(screen.app.textContent, /placed/);
+  assert.match(screen.app.textContent, /Placed/);
   assert.match(screen.app.textContent, /\$77\.77/);
 });
 
@@ -134,4 +134,135 @@ test('signed-out users and unavailable items cannot submit an add-to-cart form',
   const unavailable = screen.shopping.menuActions({ ...item, is_available: false }, true);
   assert.match(unavailable.textContent, /Currently unavailable/);
   assert.equal(unavailable.querySelectorAll('form').length, 0);
+});
+
+// ---------- 6.5: order status, cancel, manager order queue ----------
+const placedOrder = { ...cart, id: 42, customer_id: 1, restaurant_id: 1, status: 'placed',
+  created_at: '2026-11-18T12:00:00Z', delivery_address: '99 Saved Street' };
+const customer = { ...user, role: 'customer' };
+const manager = { id: 9, role: 'manager' };
+const pillOf = node => node.querySelectorAll('span').find(span => span.class?.startsWith('status-pill'));
+
+test('order detail shows a status pill and a Cancel button only while the customer may cancel', async () => {
+  for (const [status, offered] of [['placed', true], ['preparing', false], ['ready', false], ['delivered', false], ['cancelled', false]]) {
+    const screen = setup(() => ({ ...placedOrder, status }));
+    screen.setUser(customer);
+    location.hash = '#/orders/42';
+    await screen.shopping.showOrder(42);
+    assert.equal(pillOf(screen.app).class, 'status-pill status-' + status);
+    assert.equal(Boolean(screen.findButton('Cancel order')), offered, status);
+  }
+});
+
+test('cancelling posts to the cancel endpoint and renders the order the API returns', async () => {
+  const screen = setup((path, options) => options?.method === 'POST' ? { ...placedOrder, status: 'cancelled' } : placedOrder);
+  screen.setUser(customer);
+  location.hash = '#/orders/42';
+  await screen.shopping.showOrder(42);
+  await screen.findButton('Cancel order').fire('click'); await flush();
+  assert.deepEqual(screen.calls[1], { path: '/orders/42/cancel', options: { method: 'POST' } });
+  assert.equal(pillOf(screen.app).textContent, 'Cancelled');
+  assert.equal(screen.findButton('Cancel order'), undefined);
+});
+
+test('a refused cancel shows the API message and the order as it is now', async () => {
+  const screen = setup((path, options) => {
+    if (options?.method === 'POST') throw new Error("Order 42 is 'preparing'; a customer can only cancel an order that is still 'placed'.");
+    return placedOrder;
+  });
+  screen.setUser(customer);
+  location.hash = '#/orders/42';
+  await screen.shopping.showOrder(42);
+  await screen.findButton('Cancel order').fire('click'); await flush();
+  assert.match(screen.app.textContent, /can only cancel an order that is still 'placed'/);
+  assert.equal(pillOf(screen.app).textContent, 'Placed');
+  assert.ok(!screen.findButton('Cancel order').disabled);
+});
+
+test('when the order moved on before the cancel, the page shows its new status without the button', async () => {
+  let status = 'placed';
+  const screen = setup((path, options) => {
+    if (options?.method === 'POST') { status = 'preparing'; throw new Error("409 Order 42 is 'preparing'"); }
+    return { ...placedOrder, status };
+  });
+  screen.setUser(customer);
+  location.hash = '#/orders/42';
+  await screen.shopping.showOrder(42);
+  await screen.findButton('Cancel order').fire('click'); await flush();
+  assert.deepEqual(screen.calls.map(call => call.path), ['/orders/42', '/orders/42/cancel', '/orders/42']);
+  assert.equal(pillOf(screen.app).textContent, 'Preparing');
+  assert.equal(screen.findButton('Cancel order'), undefined);
+  assert.match(screen.app.textContent, /409 Order 42 is 'preparing'/);
+});
+
+test('order history shows each order as a status pill', async () => {
+  const screen = setup(() => [placedOrder, { ...placedOrder, id: 41, status: 'out_for_delivery' }]);
+  location.hash = '#/orders';
+  await screen.shopping.showOrders();
+  assert.deepEqual(screen.app.querySelectorAll('span').filter(span => span.class?.startsWith('status-pill'))
+    .map(span => span.textContent), ['Placed', 'Out for delivery']);
+});
+
+test('the order queue is only for managers and makes no request otherwise', async () => {
+  for (const account of [null, customer, { id: 5, role: 'driver' }]) {
+    const screen = setup(() => { throw new Error('No request expected'); });
+    screen.setUser(account);
+    location.hash = '#/order-queue';
+    await screen.shopping.showOrderQueue();
+    assert.match(screen.app.textContent, /only available to managers/);
+    assert.equal(screen.calls.length, 0);
+  }
+});
+
+test('the order queue offers only the moves the API allows for each status', async () => {
+  const orders = ['placed', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled']
+    .map((status, index) => ({ ...placedOrder, id: index + 1, status }));
+  const screen = setup(() => orders);
+  screen.setUser(manager);
+  location.hash = '#/order-queue';
+  await screen.shopping.showOrderQueue();
+  assert.equal(screen.calls[0].path, '/orders/all');
+  const buttonsFor = id => screen.app.querySelectorAll('article').find(card => card.textContent.includes('Order #' + id + ' '))
+    .querySelectorAll('button').map(node => node.textContent);
+  assert.deepEqual(buttonsFor(1), ['Mark preparing', 'Cancel order']);
+  assert.deepEqual(buttonsFor(2), ['Mark ready', 'Cancel order']);
+  for (const id of [3, 4, 5, 6]) assert.deepEqual(buttonsFor(id), []);
+});
+
+test('a manager action sends the right request, then reloads the queue', async () => {
+  let status = 'placed';
+  const screen = setup((path, options) => {
+    if (options?.method === 'PATCH') { status = JSON.parse(options.body).status; return { ...placedOrder, status }; }
+    if (options?.method === 'POST') { status = 'cancelled'; return { ...placedOrder, status }; }
+    return [{ ...placedOrder, status }];
+  });
+  screen.setUser(manager);
+  location.hash = '#/order-queue';
+  await screen.shopping.showOrderQueue();
+  await screen.findButton('Mark preparing').fire('click'); await flush();
+  assert.equal(screen.calls[1].path, '/orders/42/status');
+  assert.equal(screen.calls[1].options.method, 'PATCH');
+  assert.deepEqual(JSON.parse(screen.calls[1].options.body), { status: 'preparing' });
+  assert.equal(screen.calls[2].path, '/orders/all');
+  assert.equal(pillOf(screen.app).textContent, 'Preparing');
+  await screen.findButton('Cancel order').fire('click'); await flush();
+  assert.deepEqual(screen.calls[3], { path: '/orders/42/cancel', options: { method: 'POST' } });
+  assert.equal(pillOf(screen.app).textContent, 'Cancelled');
+});
+
+test('the status filter requests that status, and a 409 is shown instead of failing silently', async () => {
+  const screen = setup((path, options) => {
+    if (options?.method === 'PATCH') throw new Error("An order cannot move from 'placed' to 'ready'");
+    return path.endsWith('status=delivered') ? [] : [placedOrder];
+  });
+  screen.setUser(manager);
+  location.hash = '#/order-queue';
+  await screen.shopping.showOrderQueue();
+  await screen.findButton('Mark preparing').fire('click'); await flush();
+  assert.match(screen.app.textContent, /cannot move from 'placed' to 'ready'/);
+  assert.equal(screen.findButton('Mark preparing').disabled, false);
+  await screen.findButton('Delivered').fire('click'); await flush();
+  assert.equal(screen.calls.at(-1).path, '/orders/all?status=delivered');
+  assert.equal(screen.findButton('Delivered')['aria-pressed'], 'true');
+  assert.match(screen.app.textContent, /No delivered orders/);
 });
