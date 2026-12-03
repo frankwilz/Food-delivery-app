@@ -309,6 +309,7 @@ def test_committed_demo_passwords_can_log_in(client):
         "ana.souza@example.com": "Ana-demo-2026",
         "ben.carter@example.com": "Ben-demo-2026",
         "dev.patel@example.com": "Dev-demo-2026",
+        "eli.nguyen@example.com": "Eli-demo-2026",
     }
 
     for email, password in demo_passwords.items():

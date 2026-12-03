@@ -397,12 +397,24 @@ POST /auth/login
 | Endpoints | Who | Without a valid token | Wrong account |
 | --- | --- | --- | --- |
 | `GET /health`, `GET /restaurants...`, `GET .../menu...`, `POST /customers`, `POST /auth/login` | Anyone | — | — |
-| `POST`/`PATCH /restaurants...`, `POST`/`PATCH`/`DELETE .../menu...` | A signed-in, active **manager** | `401` | `403` for a customer or a deactivated account |
+| `POST`/`PATCH /restaurants...`, `POST`/`PATCH`/`DELETE .../menu...` | A signed-in, active **manager** | `401` | `403` for a customer, a driver or a deactivated account |
 | `/customers/me...`, `/cart...`, `/checkout`, `/orders...` | A signed-in, active account, acting on **its own** data only | `401` | `403` if deactivated |
 
-- **Where it is enforced:** in FastAPI dependencies in `app/api/dependencies.py`. `get_current_customer` checks the token and that the account is active. `require_role("manager")` builds on it and also checks the role; manager-only routes declare `dependencies=[Depends(require_manager)]`. Both run before the route body, so a refused request never reaches a service and writes nothing.
+- **Where it is enforced:** in FastAPI dependencies in `app/api/dependencies.py`. `get_current_customer` checks the token and that the account is active. `require_roles(*roles)` builds on it and also checks that the account has one of the given roles, e.g. `require_roles("manager", "driver")`; manager-only routes declare `dependencies=[Depends(require_manager)]`, where `require_manager = require_roles("manager")`. With one role the 403 reads `Only a manager can do this`; with several, `Only a manager or driver can do this`. Both run before the route body, so a refused request never reaches a service and writes nothing.
 - **Own data only:** customer endpoints never take a customer id from the client. The id always comes from the token (`customer["id"]`), and services look up only that customer's records, so there is no way to name another customer's cart or account.
 - **Demo:** log in as `dev.patel@example.com` (password in [Representative Data](#representative-data)) to get a manager token for the restaurant and menu forms in `/docs`.
+
+### Roles
+
+Every account has exactly one role, stored in `data/customers.json`. `POST /customers` always creates a `customer`; managers and drivers exist only as seeded accounts, and no endpoint can change a role.
+
+| Role | What it can do | Demo account |
+| --- | --- | --- |
+| `customer` | Browse restaurants and menus, manage its own profile, cart, checkout and orders. | `ana.souza@example.com` |
+| `manager` | Everything a signed-in account can do, plus create and update restaurants and menu items, and read the reports. | `dev.patel@example.com` |
+| `driver` | Sign in and use the signed-in endpoints for its own account. Delivery endpoints come with section 7 (#122), which will use `require_roles("driver", ...)`. Refused (`403`) on manager-only endpoints. | `eli.nguyen@example.com` |
+
+**Decision (#123): reports are manager-only.** Reporting gets no separate role: the manager already runs restaurants and menus, and another role would add an account and more permission cases without anything in M3 needing it. The decision lives in one place, `REPORTING_ROLES = ("manager",)` in `app/api/dependencies.py`, so a reporting role can be added later by adding it there.
 
 ## Business Rules
 
@@ -424,6 +436,19 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 
 **Gap found and fixed (5.3):** the one-restaurant rule was only checked when an item was added. If `carts.json` was changed outside the API, checkout would accept a cart that mixed restaurants and save an order with another restaurant's item. `CheckoutService.prepare` now rechecks every item's restaurant with the same `DifferentRestaurantError` and refuses with `409`.
 
+## Reports
+
+`ReportService` in `app/services/report_service.py` calculates three read-only reports from the order snapshots in `data/orders.json`. It only reads files, never writes them. Because the figures come from the names, quantities and totals saved at checkout, an item renamed, repriced or deactivated later still reports as it was ordered.
+
+| Report | What counts | Sorted by |
+| --- | --- | --- |
+| Revenue by restaurant | The sum of `total` over **`delivered`** orders only. Cancelled and in-progress orders never count. Calculated with `Decimal` and rounded half-up to 2 decimals. Restaurants without a delivered order are left out. | Revenue, largest first, then `restaurant_id` ascending |
+| Top items | The total `quantity` per `menu_item_id` over every order **except `cancelled`** ones. An order still in progress counts, because it is real demand. The item is shown with the name from its newest snapshot. | Quantity, largest first, then `menu_item_id` ascending |
+| Orders by status | The number of orders in each status. **Every status is listed, including those with 0 orders.** | Count, largest first, then status name ascending |
+
+- **Statuses:** `ORDER_STATUSES` in `app/schemas/order.py` is the one list of statuses: `placed`, `preparing`, `ready`, `out_for_delivery`, `delivered`, `cancelled`. #116 defines the transitions between them.
+- **Empty data:** with no orders, revenue and top items are empty lists and every status has a count of 0. That is not an error.
+
 ## Error Handling
 
 Every error response is JSON with the shared `ErrorResponse` shape, `{"detail": "..."}`, and every error status is listed in `/docs`.
@@ -432,7 +457,7 @@ Every error response is JSON with the shared `ErrorResponse` shape, `{"detail": 
 | --- | --- |
 | `400` | An empty profile/restaurant/menu update; a combined cart quantity above the limit; checkout without a filled active cart or with an invalid stored quantity. |
 | `401` | The login email or password is wrong, or a protected endpoint was called with a missing, invalid or expired token. The response includes a `WWW-Authenticate: Bearer` header. |
-| `403` | The account has been deactivated (at login with the correct password, and on every protected endpoint, including with a token issued before deactivation), or a customer called a manager-only endpoint. |
+| `403` | The account has been deactivated (at login with the correct password, and on every protected endpoint, including with a token issued before deactivation), or the account does not have the role an endpoint requires (e.g. a customer or driver called a manager-only endpoint). |
 | `404` | Missing restaurant/menu item, item not owned by the requested restaurant, item not in the cart, or missing/non-owned order. |
 | `409` | Duplicate restaurant/menu item/email; mixed-restaurant cart addition or checkout; unavailable/deactivated item; checkout with a closed restaurant, an unorderable item or a cart already saved as an order. |
 | `422` | Invalid input: a wrong type, a value out of range, a missing required field, an unknown or server-assigned field (`id`, `restaurant_id`), `null` in a `PATCH`, or malformed JSON. For `422` responses, `detail` is FastAPI's list of validation errors. |
@@ -469,7 +494,7 @@ data/restaurants.json
 
 The committed file contains four restaurant records with stable integer identifiers (two Pizza, one Mexican, one Japanese; one closed), so search and filters can be demonstrated.
 
-`data/customers.json` contains four accounts: two active customers, one deactivated customer and one manager. Passwords are stored only as salted PBKDF2-SHA256 hashes (`app/core/security.py`). The demo passwords are:
+`data/customers.json` contains five accounts, at least one per role: two active customers, one deactivated customer, one manager and one driver. Passwords are stored only as salted PBKDF2-SHA256 hashes (`app/core/security.py`). The demo passwords are:
 
 | Email | Password | Role | Active |
 | --- | --- | --- | --- |
@@ -477,6 +502,7 @@ The committed file contains four restaurant records with stable integer identifi
 | `ben.carter@example.com` | `Ben-demo-2026` | customer | yes |
 | `chloe.martin@example.com` | `Chloe-demo-2026` | customer | no |
 | `dev.patel@example.com` | `Dev-demo-2026` | manager | yes |
+| `eli.nguyen@example.com` | `Eli-demo-2026` | driver | yes |
 
 `data/carts.json` and `data/orders.json` complete the linked demo data. Ben has a historical order and an active restaurant-2 cart totaling 15.27; logging in as Ben allows an immediate checkout demo. Chloe's past order is retained after account deactivation. Ana has no carts or orders, so she can demonstrate a fresh workflow. Every customer, restaurant, menu-item and cart reference points to an existing record; order totals reflect saved snapshots rather than current menu prices.
 
@@ -502,9 +528,10 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_customers.py` | Customer registration, duplicate emails (case-insensitive), validation, password hashing, the repository and service, and committed data integrity. |
 | `tests/test_auth.py` | Login (valid, wrong password, unknown email, invalid body), tokens (expired, tampered, forged, malformed), `get_current_customer` (missing, invalid and expired tokens), and the `SECRET_KEY` setting. |
 | `tests/test_customer_update.py`, `tests/test_deactivation.py` | Profile changes, immutable/invalid fields, deactivation and invalidation of existing sessions. |
-| `tests/test_authorization.py` | Customer/manager permissions, 401/403 contracts, and ownership isolation. |
+| `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
+| `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |
 | `tests/test_concurrency.py` | Concurrent JSON changes, unique IDs, active-cart creation and one order per cart within one server process. |
 | `tests/test_demo_scenarios.py`, `tests/test_regressions.py` | Full subsystem/demo scenarios and reproductions of the checkout/cart race fixed in PR #95; restored through the 5.8 PR. |

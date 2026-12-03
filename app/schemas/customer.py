@@ -24,7 +24,9 @@ class Customer(CustomerBase):
     """Response model. It has no password fields, so a password hash can never be returned."""
 
     id: int = Field(description="Stable, server-assigned identifier.")
-    role: Literal["customer", "manager"] = Field(description="`customer` or `manager`.")
+    role: Literal["customer", "manager", "driver"] = Field(
+        description="`customer`, `manager` or `driver`. Registration always creates a `customer`."
+    )
     is_active: bool = Field(description="False once the account has been deactivated.")
 
 

@@ -39,7 +39,7 @@ class CustomerService:
                 {
                     **fields,
                     "password_hash": password_hash,
-                    "role": "customer",  # self-registration can never create a manager
+                    "role": "customer",  # self-registration can never create a manager or a driver
                     "is_active": True,
                 }
             )
