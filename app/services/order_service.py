@@ -1,6 +1,17 @@
+from datetime import datetime, timezone
+
 from app.core.errors import ConflictError, NotFoundError
+from app.repositories.json_repository import transaction
 from app.repositories.order_repository import OrderRepository
-from app.schemas.order import CANCELLED, DELIVERED, OUT_FOR_DELIVERY, PLACED, PREPARING, READY
+from app.schemas.order import (
+    CANCELLED,
+    DELIVERED,
+    MANAGER_SET_STATUSES,
+    OUT_FOR_DELIVERY,
+    PLACED,
+    PREPARING,
+    READY,
+)
 
 # The one table of allowed status changes: each status maps to the statuses it may move to next.
 # Every status change goes through `check_transition`, so no other code decides what is allowed.
@@ -18,6 +29,10 @@ ORDER_TRANSITIONS: dict[str, tuple[str, ...]] = {
 FINAL_STATUSES = frozenset(status for status, following in ORDER_TRANSITIONS.items() if not following)
 
 
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 class OrderNotFoundError(NotFoundError):
     def __init__(self, order_id: int):
         super().__init__(f"Order {order_id} not found")
@@ -30,6 +45,14 @@ class InvalidStatusTransitionError(ConflictError):
         super().__init__(f"An order cannot move from '{current}' to '{new}' ({hint})")
         self.current = current
         self.new = new
+
+
+class NotAManagerStatusError(ConflictError):
+    def __init__(self, status: str):
+        super().__init__(
+            f"'{status}' is not set through a status change: a manager sets {' or '.join(MANAGER_SET_STATUSES)}; "
+            f"cancel with POST /orders/{{id}}/cancel, and the delivery workflow sets the rest"
+        )
 
 
 def allowed_next_statuses(status: str) -> tuple[str, ...]:
@@ -47,7 +70,11 @@ def check_transition(current: str, new: str) -> None:
 
 
 class OrderService:
-    """Reading orders. Orders are created only by `CheckoutService.checkout`."""
+    """Reading orders and changing their status. Orders are created only by `CheckoutService.checkout`.
+
+    A status change writes only `status` and `updated_at` (`OrderRepository.update_status`); the
+    checkout snapshot is never rewritten. Every change goes through `check_transition`.
+    """
 
     def __init__(self, order_repository: OrderRepository):
         self.order_repository = order_repository
@@ -65,3 +92,20 @@ class OrderService:
         if order is None or order["customer_id"] != customer_id:
             raise OrderNotFoundError(order_id)
         return order
+
+    def get(self, order_id: int) -> dict:
+        order = self.order_repository.get_by_id(order_id)
+        if order is None:
+            raise OrderNotFoundError(order_id)
+        return order
+
+    def change_status(self, order_id: int, new_status: str) -> dict:
+        """Move an order to `preparing` or `ready` (6.2, manager). 404 if it does not exist,
+        409 for any move the transition table does not allow."""
+        if new_status not in MANAGER_SET_STATUSES:
+            raise NotAManagerStatusError(new_status)
+        # The lock covers the check and the write, so two managers cannot both move the same order
+        with transaction(self.order_repository):
+            order = self.get(order_id)
+            check_transition(order["status"], new_status)
+            return self.order_repository.update_status(order_id, new_status, now())

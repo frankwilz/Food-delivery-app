@@ -441,6 +441,7 @@ def test_checkout_returns_201_with_the_saved_order(client, tmp_path):
         "total": 43.47,
         "delivery_address": "1155 Bernard Avenue, Kelowna",
         "status": "placed",
+        "updated_at": None,  # set by the first status change (6.2)
     }
 
 

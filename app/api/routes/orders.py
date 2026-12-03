@@ -2,9 +2,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path
 
-from app.api.dependencies import get_current_customer, get_order_service
+from app.api.dependencies import MANAGER_ONLY, get_current_customer, get_order_service, require_manager
 from app.schemas.error import ErrorResponse
-from app.schemas.order import Order
+from app.schemas.order import Order, OrderStatusUpdate
 from app.services.order_service import OrderService
 
 router = APIRouter(tags=["orders"])
@@ -43,3 +43,33 @@ def get_order(
     service: OrderService = Depends(get_order_service),
 ):
     return service.get_for_customer(customer["id"], order_id)
+
+
+ORDER_ID = Annotated[int, Path(description="The order's identifier.")]
+ORDER_NOT_FOUND = {404: {"model": ErrorResponse, "description": "No order with this id"}}
+
+
+@router.patch(
+    "/orders/{order_id}/status",
+    response_model=Order,
+    summary="Advance an order's status (manager)",
+    description=(
+        "**Manager only.** Moves an order to its next kitchen status: `placed` → `preparing` → `ready`. "
+        "Any other move (backwards, skipping a step, or from a final status) returns 409 and changes nothing. "
+        "Only `status` and `updated_at` change; items, prices, totals and the delivery address are never "
+        "rewritten. Cancelling uses `POST /orders/{order_id}/cancel`; `out_for_delivery` and `delivered` are "
+        "set by the delivery workflow."
+    ),
+    responses={
+        **MANAGER_ONLY,
+        **ORDER_NOT_FOUND,
+        409: {"model": ErrorResponse, "description": "The transition table does not allow this move"},
+    },
+    dependencies=[Depends(require_manager)],
+)
+def change_order_status(
+    order_id: ORDER_ID,
+    body: OrderStatusUpdate,
+    service: OrderService = Depends(get_order_service),
+):
+    return service.change_status(order_id, body.status)
