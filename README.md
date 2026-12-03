@@ -214,6 +214,7 @@ Source record: dataset version **1**, published April 29, 2022, inspected Novemb
 | `GET` | `/orders` | Lists only the signed-in customer's orders, newest first. |
 | `GET` | `/orders/{order_id}` | Returns an owned order; missing and other customers' orders both return 404. |
 | `PATCH` | `/orders/{order_id}/status` | **Manager only.** Moves an order `placed` → `preparing` → `ready` (200; 401; 403 customer, driver or deactivated; 404 no such order; 409 move not allowed; 422 any other status). See [Order Lifecycle](#order-lifecycle). |
+| `POST` | `/orders/{order_id}/cancel` | A customer cancels their own `placed` order; a manager cancels any `placed` or `preparing` order (200; 401; 403 driver or deactivated; 404 no such order, or another customer's; 409 too late to cancel). |
 | `GET` | `/reports/revenue-by-restaurant` | **Manager only.** Revenue per restaurant from delivered orders, as 2-dp strings (200; 401; 403 customer, driver or deactivated). See [Reports](#reports). |
 | `GET` | `/reports/top-items` | **Manager only.** Total quantity per menu item, cancelled orders excluded (200; 401; 403). |
 | `GET` | `/reports/orders-by-status` | **Manager only.** Order count for every status, zeros included (200; 401; 403). |
@@ -467,8 +468,11 @@ placed → preparing → ready → out_for_delivery → delivered
 | Move | Who | Endpoint |
 | --- | --- | --- |
 | `placed` → `preparing` → `ready` | Manager | `PATCH /orders/{order_id}/status` with `{"status": "preparing"}` or `{"status": "ready"}` |
+| `placed` → `cancelled` | The customer who placed it, or a manager | `POST /orders/{order_id}/cancel` |
+| `preparing` → `cancelled` | Manager only | `POST /orders/{order_id}/cancel` |
 
 - **Manager status changes (6.2):** `OrderService.change_status` checks and saves under the orders lock, so two managers cannot both move the same order. A move the table does not allow returns `409` and leaves `orders.json` unchanged; a status other than `preparing` or `ready` in the body is a `422`, because cancelling and the delivery statuses have their own workflows.
+- **Cancelling (6.3):** `OrderService.cancel` lets a customer cancel only their own order and only while it is `placed` (once the kitchen has started, `409` tells them to contact the restaurant); another customer's order is `404`, the same as for reads. A manager can cancel what the table allows. From `ready` on, nobody can cancel (`409`). Drivers get `403`. A cancelled order stays in `orders.json` and is still returned by `GET /orders` and `GET /orders/{order_id}`.
 - **Only the status changes.** Items, prices, totals and the delivery address are checkout snapshots and are never rewritten by a status change. `OrderRepository.update_status` writes only `status` and `updated_at` (when the status last changed; `null` for an order still as placed).
 - **Existing data:** orders saved in M2 have status `placed`, which is still valid, so `orders.json` loads unchanged.
 
@@ -568,7 +572,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
-| `tests/test_order_lifecycle.py` | Order lifecycle endpoints. 6.2: allowed manager moves, `409` for every invalid move with `orders.json` unchanged, `422` for statuses not set there, the snapshot byte-for-byte unchanged, `403` for customers, drivers and deactivated accounts, `401`, `404`, and the OpenAPI entry. |
+| `tests/test_order_lifecycle.py` | Order lifecycle endpoints. 6.2: allowed manager moves, `409` for every invalid move with `orders.json` unchanged, `422` for statuses not set there, the snapshot byte-for-byte unchanged, `403` for customers, drivers and deactivated accounts, `401`, `404`, and the OpenAPI entry. 6.3: customer cancels own `placed` order, manager cancels `placed`/`preparing`, `409` from `ready` on (customer: from `preparing` on), `404` for another customer's order, `403` driver/deactivated, the cancelled order still retrievable with its snapshot. |
 | `tests/test_order_statuses.py` | Order statuses and the transition table (6.1): the table covers exactly `ORDER_STATUSES`, every allowed move passes, every other move (same status, backwards, skipping a step, leaving a final status) is refused with `409`, unknown statuses are rejected, saved `placed` orders still load, every status is accepted by the `Order` model, and no status string is written anywhere else in `app/`. |
 | `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. Report endpoints (8.3): 401 without a token, 403 for customers, drivers and deactivated accounts, 200 for the manager with data and with empty data, and the OpenAPI response shapes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |

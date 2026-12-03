@@ -17,6 +17,7 @@ from app.schemas.order import (
     Order,
 )
 from app.services.order_service import (
+    CustomerCannotCancelError,
     InvalidStatusTransitionError,
     NotAManagerStatusError,
     OrderNotFoundError,
@@ -216,3 +217,117 @@ def test_openapi_documents_the_status_route():
     body = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
     assert app.openapi()["components"]["schemas"][body]["properties"]["status"]["enum"] == [PREPARING, READY]
     assert set(ORDER_STATUSES) >= {PREPARING, READY}
+
+
+# --- 6.3 (#118): cancel eligible orders ---
+
+
+def test_customer_cancels_their_own_placed_order(client, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    response = client.post("/orders/1/cancel", headers=ANA)
+    assert response.status_code == 200
+    assert response.json()["status"] == CANCELLED
+    assert saved_orders(tmp_path)[0]["status"] == CANCELLED
+
+
+def test_cancelled_order_is_still_returned_afterwards(client, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    client.post("/orders/1/cancel", headers=ANA)
+    one = client.get("/orders/1", headers=ANA)
+    assert one.status_code == 200 and one.json()["status"] == CANCELLED
+    assert [order["status"] for order in client.get("/orders", headers=ANA).json()] == [CANCELLED]
+
+
+def test_cancelling_keeps_the_snapshot(client, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    before = saved_orders(tmp_path)[0]
+    client.post("/orders/1/cancel", headers=ANA)
+    after = saved_orders(tmp_path)[0]
+    assert {field: after[field] for field in SNAPSHOT_FIELDS} == {field: before[field] for field in SNAPSHOT_FIELDS}
+
+
+@pytest.mark.parametrize("status", [PREPARING, READY, OUT_FOR_DELIVERY, DELIVERED, CANCELLED])
+def test_customer_cannot_cancel_once_the_order_is_past_placed(client, tmp_path, status):
+    write_orders(tmp_path, [order_record(status=status)])
+    before = orders_bytes(tmp_path)
+    response = client.post("/orders/1/cancel", headers=ANA)
+    assert response.status_code == 409
+    assert f"'{status}'" in response.json()["detail"]
+    assert orders_bytes(tmp_path) == before
+
+
+@pytest.mark.parametrize("status", [PLACED, PREPARING])
+def test_manager_cancels_a_placed_or_preparing_order(client, tmp_path, status):
+    write_orders(tmp_path, [order_record(status=status)])
+    response = client.post("/orders/1/cancel", headers=MANAGER)
+    assert response.status_code == 200
+    assert response.json()["status"] == CANCELLED
+
+
+@pytest.mark.parametrize("status", [READY, OUT_FOR_DELIVERY, DELIVERED, CANCELLED])
+def test_manager_cannot_cancel_a_ready_or_later_order(client, tmp_path, status):
+    write_orders(tmp_path, [order_record(status=status)])
+    before = orders_bytes(tmp_path)
+    response = client.post("/orders/1/cancel", headers=MANAGER)
+    assert response.status_code == 409
+    assert f"from '{status}' to '{CANCELLED}'" in response.json()["detail"]
+    assert orders_bytes(tmp_path) == before
+
+
+def test_customer_cannot_cancel_another_customers_order(client, tmp_path):
+    write_orders(tmp_path, [order_record(customer_id=BEN_ID)])
+    before = orders_bytes(tmp_path)
+    response = client.post("/orders/1/cancel", headers=ANA)
+    # 404, the same as reading another customer's order, so ids are not revealed
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Order 1 not found"}
+    assert orders_bytes(tmp_path) == before
+
+
+def test_missing_order_cannot_be_cancelled(client):
+    assert client.post("/orders/99/cancel", headers=ANA).status_code == 404
+    assert client.post("/orders/99/cancel", headers=MANAGER).status_code == 404
+
+
+def test_driver_and_deactivated_customer_get_403(client, tmp_path):
+    write_orders(tmp_path, [order_record(), order_record(2, customer_id=CHLOE_DEACTIVATED_ID)])
+    before = orders_bytes(tmp_path)
+    assert client.post("/orders/1/cancel", headers=DRIVER).status_code == 403
+    assert client.post("/orders/2/cancel", headers=CHLOE).status_code == 403
+    assert orders_bytes(tmp_path) == before
+
+
+def test_cancel_without_a_token_is_401(client, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    assert client.post("/orders/1/cancel").status_code == 401
+
+
+def test_a_cancelled_order_cannot_be_moved_again(client, tmp_path):
+    write_orders(tmp_path, [order_record()])
+    client.post("/orders/1/cancel", headers=ANA)
+    assert client.patch("/orders/1/status", json={"status": PREPARING}, headers=MANAGER).status_code == 409
+
+
+def test_cancel_after_a_checkout_through_the_api(client, tmp_path):
+    assert client.post("/cart/items", json={"menu_item_id": 1, "quantity": 1}, headers=ANA).status_code == 200
+    order = client.post("/checkout", headers=ANA).json()
+    response = client.post(f"/orders/{order['id']}/cancel", headers=ANA)
+    assert response.status_code == 200
+    assert {**response.json(), "status": PLACED, "updated_at": None} == order
+
+
+def test_service_cancel(service, tmp_path):
+    write_orders(tmp_path, [order_record(), order_record(2, status=PREPARING)])
+    customer = {"id": ANA_ID, "role": "customer"}
+    manager = {"id": MANAGER_ID, "role": "manager"}
+    assert service.cancel(customer, 1)["status"] == CANCELLED
+    with pytest.raises(CustomerCannotCancelError):
+        service.cancel(customer, 2)
+    assert service.cancel(manager, 2)["status"] == CANCELLED
+
+
+def test_openapi_documents_the_cancel_route():
+    from app.main import app
+
+    operation = app.openapi()["paths"]["/orders/{order_id}/cancel"]["post"]
+    assert {"200", "401", "403", "404", "409"} <= set(operation["responses"])
