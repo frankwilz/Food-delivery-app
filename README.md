@@ -448,7 +448,10 @@ A protected route answers `401` without a valid token, and `403` for a deactivat
 | `DELETE` | `/cart/items/{menu_item_id}` | Any signed-in account | Own cart only. |
 | `POST` | `/checkout` | Any signed-in account | Own cart only. |
 | `GET` | `/orders` | Any signed-in account | Own orders only. |
-| `GET` | `/orders/{order_id}` | Any signed-in account | Own orders only; another customer's order is `404`. |
+| `GET` | `/orders/all` | Manager | Every customer's orders, optional `?status=` filter (6.4). |
+| `GET` | `/orders/{order_id}` | Any signed-in account | Own orders only (another customer's order is `404`); a manager can read any order (6.4). |
+| `PATCH` | `/orders/{order_id}/status` | Manager | Only `preparing` or `ready`, along the transition table (6.2). |
+| `POST` | `/orders/{order_id}/cancel` | Customer or manager | A customer only their own order while `placed`; a manager while `placed` or `preparing`; drivers `403` (6.3). |
 | `GET` | `/reports/revenue-by-restaurant` | Manager | Reporting role (`REPORTING_ROLES`). |
 | `GET` | `/reports/top-items` | Manager | Reporting role (`REPORTING_ROLES`). |
 | `GET` | `/reports/orders-by-status` | Manager | Reporting role (`REPORTING_ROLES`). |
