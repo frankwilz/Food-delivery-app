@@ -2,7 +2,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path
 
-from app.api.dependencies import MANAGER_ONLY, get_current_customer, get_order_service, require_manager
+from app.api.dependencies import (
+    MANAGER_ONLY,
+    get_current_customer,
+    get_order_service,
+    require_manager,
+    require_roles,
+)
 from app.schemas.error import ErrorResponse
 from app.schemas.order import Order, OrderStatusUpdate
 from app.services.order_service import OrderService
@@ -73,3 +79,29 @@ def change_order_status(
     service: OrderService = Depends(get_order_service),
 ):
     return service.change_status(order_id, body.status)
+
+
+@router.post(
+    "/orders/{order_id}/cancel",
+    response_model=Order,
+    summary="Cancel an order",
+    description=(
+        "Cancels an order that has not been prepared yet. A **customer** can cancel their own order while it "
+        "is `placed`; another customer's order returns 404, as for reads. A **manager** can cancel any order "
+        "that is `placed` or `preparing`. Once an order is `ready` (or later, or already cancelled) it cannot "
+        "be cancelled: 409, nothing changes. The cancelled order is kept with its snapshot and can still be "
+        "retrieved. Drivers get 403."
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "The token is missing, invalid or expired"},
+        403: {"model": ErrorResponse, "description": "The account is a driver, or has been deactivated"},
+        404: {"model": ErrorResponse, "description": "No such order (for a customer: no such order of theirs)"},
+        409: {"model": ErrorResponse, "description": "The order can no longer be cancelled"},
+    },
+)
+def cancel_order(
+    order_id: ORDER_ID,
+    account: dict = Depends(require_roles("customer", "manager")),
+    service: OrderService = Depends(get_order_service),
+):
+    return service.cancel(account, order_id)

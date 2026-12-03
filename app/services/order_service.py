@@ -29,6 +29,9 @@ ORDER_TRANSITIONS: dict[str, tuple[str, ...]] = {
 FINAL_STATUSES = frozenset(status for status, following in ORDER_TRANSITIONS.items() if not following)
 
 
+MANAGER_ROLE = "manager"
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -52,6 +55,14 @@ class NotAManagerStatusError(ConflictError):
         super().__init__(
             f"'{status}' is not set through a status change: a manager sets {' or '.join(MANAGER_SET_STATUSES)}; "
             f"cancel with POST /orders/{{id}}/cancel, and the delivery workflow sets the rest"
+        )
+
+
+class CustomerCannotCancelError(ConflictError):
+    def __init__(self, order: dict):
+        super().__init__(
+            f"Order {order['id']} is '{order['status']}'; a customer can only cancel an order that is still "
+            f"'{PLACED}'. Contact the restaurant to cancel it."
         )
 
 
@@ -109,3 +120,18 @@ class OrderService:
             order = self.get(order_id)
             check_transition(order["status"], new_status)
             return self.order_repository.update_status(order_id, new_status, now())
+
+    def cancel(self, account: dict, order_id: int) -> dict:
+        """Cancel an order (6.3). A customer can cancel their own order while it is `placed`; a manager
+        can cancel any order the transition table allows (`placed` or `preparing`). The cancelled
+        order stays in orders.json with its snapshot, so it can still be retrieved."""
+        with transaction(self.order_repository):
+            if account["role"] == MANAGER_ROLE:
+                order = self.get(order_id)
+            else:
+                # Another customer's order is "not found", the same as for reads
+                order = self.get_for_customer(account["id"], order_id)
+                if order["status"] != PLACED:
+                    raise CustomerCannotCancelError(order)
+            check_transition(order["status"], CANCELLED)
+            return self.order_repository.update_status(order_id, CANCELLED, now())
