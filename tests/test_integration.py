@@ -190,7 +190,9 @@ def _stop_server(process: subprocess.Popen) -> None:
     process.wait(timeout=10)
 
 
-DATA_FILE_NAMES = ("restaurants.json", "menu_items.json", "customers.json", "carts.json", "orders.json")
+DATA_FILE_NAMES = (
+    "restaurants.json", "menu_items.json", "customers.json", "carts.json", "orders.json", "deliveries.json",
+)
 
 
 def _copy_server_data(tmp_path):

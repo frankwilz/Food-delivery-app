@@ -1,0 +1,10 @@
+[33m89dd553[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m Merge pull request #12 from frankwilz/m1-updates-from-frank
+[33mf223fee[m[33m ([m[1;31morigin/m1-updates-from-frank[m[33m)[m Run CI on every push and PR; give /health a response model
+[33m8f99ae0[m Add CI, integration and restart tests, JSON storage errors, README updates
+[33mec24105[m Merge pull request #11 from frankwilz/feature/restaurant-crud
+[33m91f16cc[m[33m ([m[1;31morigin/feature/restaurant-crud[m[33m)[m Add restaurant get, create, update and search/filter
+[33m445609b[m Merge pull request #10 from frankwilz/feature/menu-backend
+[33m30eb5ca[m[33m ([m[1;31morigin/feature/menu-backend[m[33m)[m Merge branch 'main' into feature/menu-backend
+[33m367d888[m Add menu backend: menu item models, repository, service and routes
+[33m3b5f939[m Merge pull request #9 from frankwilz/feature/menu-improvements
+[33mc559310[m[33m ([m[1;31morigin/feature/menu-improvements[m[33m)[m Add duplicate-name and empty-update validation, safe writes and menu docs

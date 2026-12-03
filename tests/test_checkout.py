@@ -697,7 +697,9 @@ def test_cart_mixing_restaurants_cannot_be_checked_out(client, tmp_path, restaur
     # Only possible if carts.json was changed outside the API; the cart endpoints refuse it (409).
     write_carts(tmp_path, [cart_record(restaurant_id=restaurant_id, items=items)])
     before = data_files(tmp_path)
-    assert set(before) == {"customers.json", "restaurants.json", "menu_items.json", "carts.json", "orders.json"}
+    assert set(before) == {
+        "customers.json", "restaurants.json", "menu_items.json", "carts.json", "orders.json", "deliveries.json",
+    }
 
     response = client.post("/checkout", headers=ANA)
 

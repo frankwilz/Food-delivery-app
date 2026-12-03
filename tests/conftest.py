@@ -19,6 +19,7 @@ DATA_FILES = {
     "CUSTOMERS_FILE": "customers.json",
     "CARTS_FILE": "carts.json",
     "ORDERS_FILE": "orders.json",
+    "DELIVERIES_FILE": "deliveries.json",
 }
 
 
@@ -29,9 +30,9 @@ def isolated_data(tmp_path, monkeypatch):
     for setting, file_name in DATA_FILES.items():
         shutil.copy(REAL_DATA / file_name, tmp_path / file_name)
         monkeypatch.setattr(config, setting, tmp_path / file_name)
-    # Most feature tests start before the customer's first cart/order. The workflow
+    # Most feature tests start before the customer's first cart/order/delivery. The workflow
     # demo test explicitly opts into the representative history instead.
-    for file_name in ("carts.json", "orders.json"):
+    for file_name in ("carts.json", "orders.json", "deliveries.json"):
         (tmp_path / file_name).write_text("[]\n", encoding="utf-8")
 
 

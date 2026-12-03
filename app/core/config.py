@@ -13,6 +13,8 @@ MENU_ITEMS_FILE = DATA_DIR / "menu_items.json"
 CUSTOMERS_FILE = DATA_DIR / "customers.json"
 CARTS_FILE = DATA_DIR / "carts.json"
 ORDERS_FILE = DATA_DIR / "orders.json"
+DELIVERIES_FILE = DATA_DIR / "deliveries.json"
+DELIVERIES_FILE = DATA_DIR / "deliveries.json"
 
 # Key used to sign login tokens. Set the SECRET_KEY environment variable to keep tokens valid
 # across restarts. It is never hard-coded: without the variable a random key is generated at
