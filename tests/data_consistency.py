@@ -4,7 +4,7 @@ from pathlib import Path
 
 from app.schemas.cart import MAX_QUANTITY, Cart
 from app.schemas.customer import Customer
-from app.schemas.delivery import Delivery
+from app.schemas.delivery import ACTIVE_DELIVERY_STATUSES, CANCELLED, PENDING, Delivery
 from app.schemas.menu_item import MenuItem
 from app.schemas.order import Order
 from app.schemas.restaurant import Restaurant
@@ -67,15 +67,21 @@ def load_and_check(data_dir: Path) -> dict[str, dict[int, dict]]:
         assert total == Decimal(str(order["subtotal"])) == Decimal(str(order["total"]))
     assert len(ordered_carts) == len(set(ordered_carts)), "a cart became two orders"
 
-    delivered_orders = []
+    active_orders = []
     for delivery in data["deliveries"].values():
-        assert delivery["order_id"] in data["orders"], f"delivery {delivery['id']}: no such order"
-        delivered_orders.append(delivery["order_id"])
-        # A driver is set exactly once the delivery is past `pending`.
-        # TODO: also check driver_id points to a real driver once drivers exist.
-        assert (delivery["driver_id"] is None) == (delivery["status"] == "pending"), (
-            f"delivery {delivery['id']}: driver_id does not match status {delivery['status']!r}"
-        )
-    assert len(delivered_orders) == len(set(delivered_orders)), "an order has two deliveries"
+        label = f"delivery {delivery['id']}"
+        assert delivery["order_id"] in data["orders"], f"{label}: no such order"
+        driver_id, status = delivery["driver_id"], delivery["status"]
+        if driver_id is not None:
+            account = data["customers"].get(driver_id)
+            assert account is not None and account["role"] == "driver", f"{label}: {driver_id} is not a driver"
+        # No driver while pending; always one once assigned. A cancelled delivery may have either.
+        if status == PENDING:
+            assert driver_id is None, f"{label}: driver_id does not match status {status!r}"
+        elif status != CANCELLED:
+            assert driver_id is not None, f"{label}: driver_id does not match status {status!r}"
+        if status in ACTIVE_DELIVERY_STATUSES:
+            active_orders.append(delivery["order_id"])
+    assert len(active_orders) == len(set(active_orders)), "an order has two active deliveries"
 
     return data

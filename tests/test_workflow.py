@@ -16,8 +16,11 @@ DATA = BASE_DIR / "data"
 
 def test_representative_data_has_valid_relationships_and_totals():
     data = load_and_check(DATA)
+    # deliveries.json starts empty: a delivery needs a `ready` order, and every committed order is
+    # still `placed`. Demo deliveries come with the M3 demo data (#140).
     for name, records in data.items():
-        assert records, f"{name}.json has no representative records"
+        if name != "deliveries":
+            assert records, f"{name}.json has no representative records"
 
 
 @pytest.fixture

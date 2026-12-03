@@ -15,7 +15,16 @@ from app.api.dependencies import get_delivery_repository
 from app.core import config
 from app.core.config import BASE_DIR
 from app.repositories.delivery_repository import DeliveryRepository
-from app.schemas.delivery import DELIVERY_STATUSES, Delivery
+from app.schemas.delivery import (
+    ACTIVE_DELIVERY_STATUSES,
+    ASSIGNED,
+    CANCELLED,
+    DELIVERED,
+    DELIVERY_STATUSES,
+    PENDING,
+    PICKED_UP,
+    Delivery,
+)
 from data_consistency import load_and_check
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc).isoformat()
@@ -25,7 +34,7 @@ def repo() -> DeliveryRepository:
     return DeliveryRepository(config.DELIVERIES_FILE)
 
 
-def new_delivery(order_id: int, status: str = "pending", driver_id: int | None = None) -> dict:
+def new_delivery(order_id: int, status: str = PENDING, driver_id: int | None = None) -> dict:
     """The fields a service would pass to create(); the repository adds the id."""
     return {"order_id": order_id, "driver_id": driver_id, "status": status, "created_at": NOW, "updated_at": NOW}
 
@@ -38,7 +47,8 @@ def write_deliveries(records: list[dict]) -> None:
 
 
 def test_statuses_are_in_lifecycle_order():
-    assert DELIVERY_STATUSES == ("pending", "assigned", "picked_up", "delivered")
+    assert DELIVERY_STATUSES == ("pending", "assigned", "picked_up", "delivered", "cancelled")
+    assert ACTIVE_DELIVERY_STATUSES == (PENDING, ASSIGNED, PICKED_UP)
 
 
 def test_a_created_delivery_matches_the_schema():
@@ -91,12 +101,12 @@ def test_get_by_id_and_by_order_id():
 def test_update_changes_fields_but_not_id_or_order_id():
     created = repo().create(new_delivery(order_id=3))
 
-    updated = repo().update(created["id"], {"id": 50, "order_id": 99, "status": "assigned", "driver_id": 8})
+    updated = repo().update(created["id"], {"id": 50, "order_id": 99, "status": ASSIGNED, "driver_id": 8})
 
     assert (updated["id"], updated["order_id"]) == (created["id"], 3)
-    assert (updated["status"], updated["driver_id"]) == ("assigned", 8)
+    assert (updated["status"], updated["driver_id"]) == (ASSIGNED, 8)
     assert repo().get_by_id(created["id"]) == updated
-    assert repo().update(999, {"status": "delivered"}) is None
+    assert repo().update(999, {"status": DELIVERED}) is None
 
 
 def test_save_leaves_no_temp_files_behind():
@@ -117,8 +127,8 @@ def test_concurrent_creates_never_reuse_an_id():
 
 
 @pytest.fixture
-def data_with_orders(tmp_path) -> int:
-    """Use the committed carts and orders, so deliveries have real orders to point to. Returns an order id."""
+def order_id(tmp_path) -> int:
+    """Use the committed carts and orders, so deliveries have a real order to point to."""
     for file_name in ("carts.json", "orders.json"):
         shutil.copy(BASE_DIR / "data" / file_name, tmp_path / file_name)
     orders = json.loads((tmp_path / "orders.json").read_text(encoding="utf-8"))
@@ -127,10 +137,32 @@ def data_with_orders(tmp_path) -> int:
     return orders[0]["id"]
 
 
-def test_consistency_accepts_valid_deliveries(tmp_path, data_with_orders):
-    write_deliveries([{"id": 1, **new_delivery(data_with_orders, status="assigned", driver_id=8)}])
+def account_id_with_role(tmp_path, role: str) -> int:
+    accounts = json.loads((tmp_path / "customers.json").read_text(encoding="utf-8"))
+    return next(account["id"] for account in accounts if account["role"] == role)
 
-    assert load_and_check(tmp_path)["deliveries"][1]["order_id"] == data_with_orders
+
+@pytest.fixture
+def driver_id(tmp_path) -> int:
+    return account_id_with_role(tmp_path, "driver")
+
+
+def test_consistency_accepts_valid_deliveries(tmp_path, order_id, driver_id):
+    # A cancelled delivery followed by a new active one for the same order is allowed
+    write_deliveries([
+        {"id": 1, **new_delivery(order_id, status=CANCELLED, driver_id=driver_id)},
+        {"id": 2, **new_delivery(order_id, status=ASSIGNED, driver_id=driver_id)},
+    ])
+
+    assert set(load_and_check(tmp_path)["deliveries"]) == {1, 2}
+
+
+@pytest.mark.parametrize("cancelled_driver", ["none", "driver"])
+def test_consistency_accepts_a_cancelled_delivery_with_or_without_a_driver(tmp_path, order_id, driver_id, cancelled_driver):
+    chosen = None if cancelled_driver == "none" else driver_id
+    write_deliveries([{"id": 1, **new_delivery(order_id, status=CANCELLED, driver_id=chosen)}])
+
+    load_and_check(tmp_path)
 
 
 def test_consistency_rejects_a_delivery_for_a_missing_order(tmp_path):
@@ -140,16 +172,33 @@ def test_consistency_rejects_a_delivery_for_a_missing_order(tmp_path):
         load_and_check(tmp_path)
 
 
-def test_consistency_rejects_two_deliveries_for_one_order(tmp_path, data_with_orders):
-    write_deliveries([{"id": n, **new_delivery(data_with_orders)} for n in (1, 2)])
+@pytest.mark.parametrize("second_status", [PENDING, ASSIGNED, PICKED_UP])
+def test_consistency_rejects_two_active_deliveries_for_one_order(tmp_path, order_id, driver_id, second_status):
+    second_driver = None if second_status == PENDING else driver_id
+    write_deliveries([
+        {"id": 1, **new_delivery(order_id, status=ASSIGNED, driver_id=driver_id)},
+        {"id": 2, **new_delivery(order_id, status=second_status, driver_id=second_driver)},
+    ])
 
-    with pytest.raises(AssertionError, match="two deliveries"):
+    with pytest.raises(AssertionError, match="two active deliveries"):
         load_and_check(tmp_path)
 
 
-@pytest.mark.parametrize(("status", "driver_id"), [("pending", 8), ("assigned", None), ("delivered", None)])
-def test_consistency_rejects_a_driver_that_does_not_match_the_status(tmp_path, data_with_orders, status, driver_id):
-    write_deliveries([{"id": 1, **new_delivery(data_with_orders, status=status, driver_id=driver_id)}])
+@pytest.mark.parametrize("who", ["customer", "manager", "missing"])
+def test_consistency_rejects_a_driver_id_that_is_not_a_driver(tmp_path, order_id, who):
+    not_a_driver = 999 if who == "missing" else account_id_with_role(tmp_path, who)
+    write_deliveries([{"id": 1, **new_delivery(order_id, status=ASSIGNED, driver_id=not_a_driver)}])
+
+    with pytest.raises(AssertionError, match="is not a driver"):
+        load_and_check(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("status", "has_driver"), [(PENDING, True), (ASSIGNED, False), (PICKED_UP, False), (DELIVERED, False)]
+)
+def test_consistency_rejects_a_driver_that_does_not_match_the_status(tmp_path, order_id, driver_id, status, has_driver):
+    chosen = driver_id if has_driver else None
+    write_deliveries([{"id": 1, **new_delivery(order_id, status=status, driver_id=chosen)}])
 
     with pytest.raises(AssertionError, match="driver_id does not match"):
         load_and_check(tmp_path)
