@@ -165,6 +165,21 @@ _Members: add any other tutorials, Stack Overflow answers, course materials or c
 
 ## Verification and release evidence
 
+### Frank's food ratings extension (proposed after the M3 candidate)
+
+| Member | Artifact | AI involvement and purpose | Validation and review | References |
+| --- | --- | --- | --- | --- |
+| Frank Williams | Verified delivered-order food reviews, public food averages and customer review forms | **AI-GENERATED (Codex):** implementation, tests and explanatory documentation were generated with AI assistance at Frank's request, using the existing routes/services/JSON repository architecture. | Local automated validation: 1,197 Python and 82 Node tests passed. Covers real checkout-to-delivery review submission, roles/ownership, validation, duplicate races, storage errors, pagination and UI states. Teammate review is requested and pending; no teammate approval or independent testing is claimed. | [#174](https://github.com/frankwilz/Food-delivery-app/pull/174), [#176](https://github.com/frankwilz/Food-delivery-app/pull/176), [#177](https://github.com/frankwilz/Food-delivery-app/pull/177), `docs/milestone3/food-reviews.md` |
+
+The complete Python suite also passed with fresh dependencies (FastAPI 0.165.1 and OpenTelemetry
+API 1.45.3). A compatibility constraint excludes OpenTelemetry API 1.46, whose changed logger
+signature caused CI requests to fail. Builder-side Chrome checks with isolated demo data passed
+review submission/reload, public menu reviews, non-executing script-like comment text and mobile
+layout. These checks do not establish teammate review or independent release acceptance.
+
+The extension is not in the existing `m3-candidate-458c895` release archives. It requires reviewed
+merges, a new image build and release verification before being included in a submitted release.
+
 - Current main [`a840197`](https://github.com/frankwilz/Food-delivery-app/commit/a840197ae8a736a36883d7b56c0903a19637ca3f): **538 Python / 27 Node tests passed**, including both real-server restart checks; all five committed JSON data files stayed unchanged. This includes merged #101/#103/#104/#105/#106/#107. It is the current code snapshot, not the final post-documentation release tag.
 - The two regression tests linked to #95 also failed as expected in the runtime experiment with locks disabled, establishing that they exercise the actual duplicate-order/lost-quantity bugs.
 - Fresh browser verification on the combined code covered manager menu creation (new restaurant rating starts at zero), unavailable-item indicators, customer registration, cart refresh/update/remove, mixed-restaurant 409, checkout/order total 50.97, order-history refresh, signed-in auth-page redirects, account view and logout. Temporary data was used; this verifies behavior, not unrecorded team attendance.

@@ -3091,6 +3091,376 @@
           }
         ]
       }
+    },
+    "/restaurants/{restaurant_id}/ratings": {
+      "get": {
+        "tags": [
+          "Food reviews"
+        ],
+        "summary": "Food rating summaries for a restaurant's active menu",
+        "description": "Public summary of each active menu item's verified food reviews. An unrated item has a null average and zero count.",
+        "operationId": "ratings_restaurants__restaurant_id__ratings_get",
+        "parameters": [
+          {
+            "name": "restaurant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "The stable identifier of the restaurant.",
+              "title": "Restaurant Id"
+            },
+            "description": "The stable identifier of the restaurant."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ItemRating"
+                  },
+                  "title": "Response Ratings Restaurants  Restaurant Id  Ratings Get"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Restaurant or menu item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/restaurants/{restaurant_id}/menu/{item_id}/reviews": {
+      "get": {
+        "tags": [
+          "Food reviews"
+        ],
+        "summary": "Read verified food reviews, newest first",
+        "description": "Public ratings and comments, without customer or order identifiers. The average covers all reviews, independent of pagination.",
+        "operationId": "item_reviews_restaurants__restaurant_id__menu__item_id__reviews_get",
+        "parameters": [
+          {
+            "name": "restaurant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "The stable identifier of the restaurant.",
+              "title": "Restaurant Id"
+            },
+            "description": "The stable identifier of the restaurant."
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "The menu item identifier, belonging to this restaurant.",
+              "title": "Item Id"
+            },
+            "description": "The menu item identifier, belonging to this restaurant."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemReviews"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Restaurant or menu item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{order_id}/reviews": {
+      "get": {
+        "tags": [
+          "Food reviews"
+        ],
+        "summary": "Read your reviews for one order",
+        "description": "An active customer may read reviews attached to their own order. Other customers' orders return 404; managers and drivers are refused.",
+        "operationId": "order_reviews_orders__order_id__reviews_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "The identifier of an order owned by the signed-in customer.",
+              "title": "Order Id"
+            },
+            "description": "The identifier of an order owned by the signed-in customer."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrderReview"
+                  },
+                  "title": "Response Order Reviews Orders  Order Id  Reviews Get"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only active customer accounts may access order reviews",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Order not found or not owned by this customer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Food reviews"
+        ],
+        "summary": "Review an item from your delivered order",
+        "description": "One review per order/menu item, even if its purchased quantity exceeds one. Only active customers may submit. Ratings are integers from 1 to 5; optional comments allow up to 1000 characters.",
+        "operationId": "create_review_orders__order_id__reviews_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "The identifier of an order owned by the signed-in customer.",
+              "title": "Order Id"
+            },
+            "description": "The identifier of an order owned by the signed-in customer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReview"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only active customer accounts may access order reviews",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Order not found or not owned by this customer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Order is not delivered, or this purchased item already has a review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3660,6 +4030,76 @@
         "title": "HealthResponse",
         "description": "Body of GET /health."
       },
+      "ItemRating": {
+        "properties": {
+          "menu_item_id": {
+            "type": "integer",
+            "title": "Menu Item Id"
+          },
+          "review_count": {
+            "type": "integer",
+            "title": "Review Count"
+          },
+          "average_rating": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Rating",
+            "description": "Mean rounded to two decimals; null with no reviews."
+          }
+        },
+        "type": "object",
+        "required": [
+          "menu_item_id",
+          "review_count",
+          "average_rating"
+        ],
+        "title": "ItemRating"
+      },
+      "ItemReviews": {
+        "properties": {
+          "menu_item_id": {
+            "type": "integer",
+            "title": "Menu Item Id"
+          },
+          "review_count": {
+            "type": "integer",
+            "title": "Review Count"
+          },
+          "average_rating": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Rating",
+            "description": "Mean rounded to two decimals; null with no reviews."
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/PublicReview"
+            },
+            "type": "array",
+            "title": "Reviews"
+          }
+        },
+        "type": "object",
+        "required": [
+          "menu_item_id",
+          "review_count",
+          "average_rating",
+          "reviews"
+        ],
+        "title": "ItemReviews"
+      },
       "LoginRequest": {
         "properties": {
           "email": {
@@ -3997,6 +4437,45 @@
         "title": "OrderItem",
         "description": "One order line: a snapshot of the menu item's name and price at checkout."
       },
+      "OrderReview": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "rating": {
+            "type": "integer",
+            "title": "Rating"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "order_id": {
+            "type": "integer",
+            "title": "Order Id"
+          },
+          "menu_item_id": {
+            "type": "integer",
+            "title": "Menu Item Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "rating",
+          "comment",
+          "created_at",
+          "order_id",
+          "menu_item_id"
+        ],
+        "title": "OrderReview"
+      },
       "OrderStatusUpdate": {
         "properties": {
           "status": {
@@ -4019,6 +4498,35 @@
         "example": {
           "status": "preparing"
         }
+      },
+      "PublicReview": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "rating": {
+            "type": "integer",
+            "title": "Rating"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "rating",
+          "comment",
+          "created_at"
+        ],
+        "title": "PublicReview"
       },
       "Restaurant": {
         "properties": {
@@ -4241,6 +4749,34 @@
           "address": "99 Harvey Avenue",
           "is_open": false
         }
+      },
+      "ReviewCreate": {
+        "properties": {
+          "menu_item_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Menu Item Id"
+          },
+          "rating": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Rating"
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Comment",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "menu_item_id",
+          "rating"
+        ],
+        "title": "ReviewCreate"
       },
       "StatusCount": {
         "properties": {
