@@ -25,8 +25,8 @@ Install and start Docker Desktop (or Docker Engine with Compose v2). Ports **550
 From the repository root, load the two supplied image archives, then start the app:
 
 ```bash
-docker load -i food-delivery-backend-m3.tar
-docker load -i food-delivery-frontend-m3.tar
+docker load -i backend-m3.tar
+docker load -i frontend-m3.tar
 docker compose -f docs/milestone3/docker-compose.yml up -d
 ```
 
@@ -50,18 +50,18 @@ Developers can build and export the same image names from the repository root:
 ```bash
 docker build --platform linux/amd64 -f docs/milestone3/Dockerfile.backend -t food-delivery-backend:m3 .
 docker build --platform linux/amd64 -f docs/milestone3/Dockerfile.frontend -t food-delivery-frontend:m3 .
-docker save -o food-delivery-backend-m3.tar food-delivery-backend:m3
-docker save -o food-delivery-frontend-m3.tar food-delivery-frontend:m3
+docker save -o backend-m3.tar food-delivery-backend:m3
+docker save -o frontend-m3.tar food-delivery-frontend:m3
 ```
 
-Build both final submission images from the same assessed commit. Final delivery workflow support, provenance, refactor evidence and the independent clean-machine check remain tracked in the M3 issues.
+Build both final submission images from the same assessed commit. Final release archives, member refactor evidence and the independent clean-machine check remain tracked in the M3 issues.
 
 ## Known limitations
 
 - JSON locks protect threads in one backend process. Run one Uvicorn worker; multiple processes or backend replicas need shared storage locking or a database.
-- Atomic replacement protects each JSON file separately. Updates spanning two files are not crash-atomic; checkout saves the order first and recovers the cart on retry. The delivery workflow's corresponding recovery strategy is still pending in #131.
+- Atomic replacement protects each JSON file separately. Updates spanning two files are not crash-atomic; checkout saves the order first and recovers the cart on retry. Delivery save errors roll the order back; interrupted moves block cancellation/reassignment until the original move is retried (see Delivery Lifecycle).
 - Docker volumes retain existing data rather than merging new seed files. A deliberate volume reset erases saved state.
-- The Compose deployment is a local demo with HTTP, demo accounts and a fixed demo signing key. The delivery service/routes and final independent deployment verification remain pending in the M3 issues.
+- The Compose deployment is a local demo with HTTP, demo accounts and a fixed demo signing key. Final image exports and independent deployment verification remain pending in the M3 issues.
 
 ## Setup
 
