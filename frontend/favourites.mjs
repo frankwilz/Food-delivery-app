@@ -13,6 +13,7 @@ export const favouriteCalls = Object.freeze({
 export function createFavourites({ request, getUser }) {
   let owner = null; // the account the ids belong to
   let ids = [];
+  let revision = 0; // mutations and clears invalidate reads of an older collection
   const signedIn = () => getUser()?.id ?? null;
   const current = () => (owner !== null && owner === signedIn() ? ids : []);
 
@@ -28,19 +29,33 @@ export function createFavourites({ request, getUser }) {
   async function load() {
     const account = signedIn();
     if (account === null) { clear(); return []; }
-    return accept(account, await request(...favouriteCalls.list()));
+    const expected = revision;
+    try {
+      const restaurants = await request(...favouriteCalls.list());
+      return expected === revision ? accept(account, restaurants) : current();
+    } catch (error) {
+      // An old failure must not make a caller's error handler clear a newer save/account.
+      if (expected !== revision || account !== signedIn()) return current();
+      throw error;
+    }
   }
 
   // Save or unsave; returns whether the restaurant is saved afterwards (as the API answered)
   async function toggle(restaurantId) {
     const account = signedIn();
     const call = has(restaurantId) ? favouriteCalls.remove(restaurantId) : favouriteCalls.save(restaurantId);
-    accept(account, await request(...call));
-    return has(restaurantId);
+    revision++;
+    try {
+      accept(account, await request(...call));
+      return has(restaurantId);
+    } finally {
+      // Also invalidate reads started while the write was in flight, including failed writes.
+      revision++;
+    }
   }
 
   function has(restaurantId) { return current().includes(Number(restaurantId)); }
-  function clear() { owner = null; ids = []; }
+  function clear() { revision++; owner = null; ids = []; }
 
   return { load, toggle, has, clear, ids: () => [...current()] };
 }

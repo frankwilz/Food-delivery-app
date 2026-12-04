@@ -75,3 +75,74 @@ test('clear forgets the favourites', async () => {
   screen.favourites.clear();
   assert.equal(screen.favourites.has(1), false);
 });
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+test('an earlier favourites read cannot undo a successful save', async () => {
+  const oldRead = deferred();
+  const screen = setup((path, options) => options?.method === 'PUT' ? [boston] : oldRead.promise);
+  const loading = screen.favourites.load();
+  assert.equal(await screen.favourites.toggle(1), true);
+  oldRead.resolve([]);
+  assert.deepEqual(await loading, [1]);
+  assert.equal(screen.favourites.has(1), true);
+  // The next click must unsave, rather than repeat the successful PUT.
+  await screen.favourites.toggle(1);
+  assert.equal(screen.calls.at(-1).options.method, 'DELETE');
+});
+
+test('an earlier favourites read cannot restore a successfully removed favourite', async () => {
+  const oldRead = deferred();
+  let reads = 0;
+  const screen = setup((path, options) => options?.method ? [] : ++reads === 1 ? [boston] : oldRead.promise);
+  await screen.favourites.load();
+  const loading = screen.favourites.load();
+  assert.equal(await screen.favourites.toggle(1), false);
+  oldRead.resolve([boston]);
+  assert.deepEqual(await loading, []);
+  assert.equal(screen.favourites.has(1), false);
+});
+
+test('a read started during a save cannot overwrite its completed result', async () => {
+  const saving = deferred(), oldRead = deferred();
+  const screen = setup((path, options) => options?.method ? saving.promise : oldRead.promise);
+  const mutation = screen.favourites.toggle(1);
+  const loading = screen.favourites.load();
+  saving.resolve([boston]);
+  assert.equal(await mutation, true);
+  oldRead.resolve([]);
+  assert.deepEqual(await loading, [1]);
+});
+
+test('a stale read failure does not trigger a caller to clear a newer save', async () => {
+  const oldRead = deferred();
+  const screen = setup((path, options) => options?.method ? [boston] : oldRead.promise);
+  const loading = screen.favourites.load().catch(() => screen.favourites.clear());
+  await screen.favourites.toggle(1);
+  oldRead.reject(new Error('Earlier request failed'));
+  await loading;
+  assert.equal(screen.favourites.has(1), true);
+});
+
+test('clear invalidates pending reads even if the same account remains signed in', async () => {
+  const oldRead = deferred();
+  const screen = setup(() => oldRead.promise);
+  const loading = screen.favourites.load();
+  screen.favourites.clear();
+  oldRead.resolve([boston]);
+  assert.deepEqual(await loading, []);
+  assert.deepEqual(screen.favourites.ids(), []);
+});
+
+test('a failed save still allows a fresh read to recover the current favourites', async () => {
+  const screen = setup((path, options) => {
+    if (options?.method) throw new Error('Save failed');
+    return [boston];
+  });
+  await assert.rejects(screen.favourites.toggle(1), /Save failed/);
+  assert.deepEqual(await screen.favourites.load(), [1]);
+});
