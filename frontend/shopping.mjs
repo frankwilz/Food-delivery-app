@@ -1,5 +1,12 @@
 import { ORDER_STATUSES, canCancel, canManageOrders, nextManagerStatus, orderCalls, statusLabel } from './orders.mjs';
 import { ROLES } from './roles.mjs';
+import {
+  canAssignDriver, canCancelDelivery, canCreateDelivery, deliveriesByOrder, deliveryCalls, deliveryProgress,
+  deliveryStatusLabel, driverActionLabel, isDriver, nextDriverStatus,
+} from './deliveries.mjs';
+
+// Order statuses from which an order can have a delivery (7.5): only these load delivery data
+const DELIVERY_STAGE = Object.freeze(['ready', 'out_for_delivery', 'delivered']);
 
 // Every amount displayed here comes from the API, including cart and order totals.
 export function createShopping({ app, el, request, money, getUser, navigate, toast }) {
@@ -139,7 +146,30 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
   }
 
   const statusPill = status => el('span', { class: 'status-pill status-' + status }, statusLabel(status));
+  const deliveryPill = status => el('span', { class: 'delivery-pill delivery-' + status }, deliveryStatusLabel(status));
   const call = ([path, options]) => request(path, options);
+
+  // The customer's view of their order's delivery (7.5): the steps so far, from GET /orders/{id}/delivery
+  function deliverySection(order) {
+    const current = active();
+    const section = el('section', { class: 'delivery-panel', 'aria-label': 'Delivery' },
+      el('h3', {}, 'Delivery'), el('p', { class: 'muted' }, 'Loading delivery…'));
+    call(deliveryCalls.forOrder(order.id)).then(delivery => {
+      if (!current()) return;
+      section.textContent = '';
+      section.append(el('h3', {}, 'Delivery'),
+        el('ol', { class: 'delivery-steps' }, deliveryProgress(delivery).map(step =>
+          el('li', { class: 'step-' + step.state, 'aria-current': step.state === 'current' ? 'step' : undefined }, step.label))),
+        el('p', { class: 'muted' }, 'Last update: ' + new Date(delivery.updated_at).toLocaleString()));
+    }).catch(error => {
+      if (!current()) return;
+      section.textContent = '';
+      section.append(el('h3', {}, 'Delivery'), el('p', { class: 'muted' }, error.status === 404
+        ? 'Your order is ready. A delivery will be arranged shortly.'
+        : 'Could not load the delivery (' + error.message + ').'));
+    });
+    return section;
+  }
 
   function orderLines(order) {
     return el('div', { class: 'order-lines' }, order.items.map(line =>
@@ -183,6 +213,7 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
       holder.append(el('div', { class: 'order-card-head' }, el('h2', {}, 'Order #' + order.id), statusPill(order.status)),
         el('p', {}, 'Placed: ' + new Date(order.created_at).toLocaleString()),
         el('p', {}, 'Delivery address: ' + order.delivery_address), orderLines(order), totals(order));
+      if (DELIVERY_STAGE.includes(order.status)) holder.append(deliverySection(order));
       // Offered only when the API would allow it; the API still checks the order's current status
       if (canCancel(order, getUser()?.role)) {
         const cancel = button('Cancel order', async () => {
@@ -243,7 +274,34 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
       }
     }
 
-    function card(order) {
+    // Delivery controls for an order that has left the kitchen (7.5): create the delivery, pick or change
+    // the driver, or cancel it. The driver then advances it from their own page.
+    function deliveryControls(order, delivery, drivers) {
+      if (!DELIVERY_STAGE.includes(order.status)) return '';
+      const block = el('div', { class: 'delivery-controls' });
+      const driverName = id => drivers.find(driver => driver.id === id)?.name ?? 'Driver #' + id;
+      if (delivery) block.append(el('p', {}, 'Delivery #' + delivery.id + ' ', deliveryPill(delivery.status),
+        delivery.driver_id ? ' · ' + driverName(delivery.driver_id) : ''));
+      const picker = label => el('select', { class: 'field', 'aria-label': label },
+        el('option', { value: '' }, 'Choose a driver'),
+        drivers.map(driver => el('option', { value: String(driver.id) }, driver.name)));
+      if (canCreateDelivery(order, delivery)) {
+        const select = picker('Driver for order #' + order.id);
+        block.append(select, button('Create delivery', () => act(order, deliveryCalls.create(order.id, select.value || null),
+          `Delivery created for order #${order.id}`)));
+      } else if (canAssignDriver(delivery)) {
+        const select = picker('Driver for delivery #' + delivery.id);
+        block.append(select, button(delivery.driver_id ? 'Change driver' : 'Assign driver', () => {
+          if (!select.value) { status.className = 'form-msg error'; status.textContent = 'Choose a driver first.'; return; }
+          act(order, deliveryCalls.assignDriver(delivery.id, select.value), `Driver assigned to delivery #${delivery.id}`);
+        }));
+        if (canCancelDelivery(delivery, ROLES.MANAGER)) block.append(button('Cancel delivery',
+          () => act(order, deliveryCalls.changeStatus(delivery.id, 'cancelled'), `Delivery #${delivery.id} cancelled`), 'btn ghost'));
+      }
+      return block;
+    }
+
+    function card(order, delivery, drivers) {
       const next = nextManagerStatus(order);
       const actions = el('div', { class: 'order-actions' });
       if (next) actions.append(button('Mark ' + statusLabel(next).toLowerCase(),
@@ -257,23 +315,90 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
         el('p', { class: 'muted' }, `${new Date(order.created_at).toLocaleString()} · Customer #${order.customer_id} · Restaurant #${order.restaurant_id}`),
         el('p', {}, 'Deliver to: ' + order.delivery_address),
         orderLines(order),
+        deliveryControls(order, delivery, drivers),
         el('div', { class: 'order-card-foot' }, el('strong', {}, money(order.total)), actions));
     }
 
     async function load() {
       const orders = await call(orderCalls.listAll(filter));
       if (!current()) return;
+      // Deliveries and drivers are only needed once an order has left the kitchen
+      let byOrder = new Map();
+      let drivers = [];
+      if (orders.some(order => DELIVERY_STAGE.includes(order.status))) {
+        const [deliveries, driverList] = await Promise.all([call(deliveryCalls.listAll()), call(deliveryCalls.drivers())]);
+        if (!current()) return;
+        byOrder = deliveriesByOrder(deliveries);
+        drivers = driverList;
+      }
       holder.textContent = '';
       if (!orders.length) {
         holder.append(el('div', { class: 'state' }, filter ? `No ${statusLabel(filter).toLowerCase()} orders.` : 'No orders have been placed yet.'));
         return;
       }
-      holder.append(...orders.map(card));
+      holder.append(...orders.map(order => card(order, byOrder.get(order.id), drivers)));
     }
 
     try { await load(); }
     catch (error) { if (current()) { holder.textContent = ''; holder.append(el('div', { class: 'state error' }, 'Could not load the orders (' + error.message + ').')); } }
   }
 
-  return { menuActions, showCart, showOrders, showOrder, showOrderQueue };
+  // ---------- My deliveries (drivers, 7.5) ----------
+  async function showMyDeliveries() {
+    app.textContent = '';
+    app.append(el('a', { href: '#/', class: 'back' }, '← Restaurants'), el('h1', {}, 'My deliveries'));
+    const user = getUser();
+    if (!isDriver(user)) {
+      app.append(el('div', { class: 'state' }, 'This page is only available to drivers. ',
+        user ? '' : el('a', { href: '#/signin', class: 'text-link' }, 'Sign in')));
+      return;
+    }
+    const current = active();
+    const status = message();
+    const holder = el('section', { class: 'order-list', 'aria-label': 'Deliveries' }, el('p', {}, 'Loading deliveries…'));
+    app.append(el('p', { class: 'muted' }, 'Newest first. Mark a delivery picked up when you collect it, then delivered at the door.'),
+      status, holder);
+
+    async function advance(delivery, next) {
+      holder.querySelectorAll('button').forEach(node => { node.disabled = true; });
+      status.className = 'form-msg'; status.textContent = 'Updating delivery #' + delivery.id + '…';
+      try {
+        await call(deliveryCalls.changeStatus(delivery.id, next));
+        if (!current()) return;
+        status.textContent = '';
+        toast(`Delivery #${delivery.id}: ${deliveryStatusLabel(next).toLowerCase()}`);
+        await load();
+      } catch (error) {
+        if (!current()) return;
+        report(status, error);
+        holder.querySelectorAll('button').forEach(node => { node.disabled = false; });
+      }
+    }
+
+    function card(delivery) {
+      const next = nextDriverStatus(delivery);
+      const actions = el('div', { class: 'order-actions' });
+      if (next) actions.append(button(driverActionLabel(next), () => advance(delivery, next)));
+      else actions.append(el('p', { class: 'muted' }, delivery.status === 'delivered' ? 'Done.' : 'Nothing to do.'));
+      return el('article', { class: 'order-card' },
+        el('div', { class: 'order-card-head' }, el('h2', {}, 'Delivery #' + delivery.id), deliveryPill(delivery.status)),
+        el('p', { class: 'muted' }, `Order #${delivery.order_id} · Collect from restaurant #${delivery.restaurant_id}`),
+        el('p', {}, 'Deliver to: ' + delivery.delivery_address),
+        el('div', { class: 'order-card-foot' },
+          el('span', { class: 'muted' }, 'Last update: ' + new Date(delivery.updated_at).toLocaleString()), actions));
+    }
+
+    async function load() {
+      const deliveries = await call(deliveryCalls.mine());
+      if (!current()) return;
+      holder.textContent = '';
+      if (!deliveries.length) { holder.append(el('div', { class: 'state' }, 'No deliveries are assigned to you yet.')); return; }
+      holder.append(...deliveries.map(card));
+    }
+
+    try { await load(); }
+    catch (error) { if (current()) { holder.textContent = ''; holder.append(el('div', { class: 'state error' }, 'Could not load your deliveries (' + error.message + ').')); } }
+  }
+
+  return { menuActions, showCart, showOrders, showOrder, showOrderQueue, showMyDeliveries };
 }

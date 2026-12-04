@@ -7,7 +7,15 @@ from fastapi import APIRouter, Body, Depends, Path, Query, status
 
 from app.api.dependencies import MANAGER_ONLY, get_current_customer, get_delivery_service, require_manager, require_roles
 from app.schemas.customer import DRIVER, MANAGER
-from app.schemas.delivery import Delivery, DeliveryCreate, DeliveryStatus, DeliveryStatusUpdate, Driver, DriverAssignment
+from app.schemas.delivery import (
+    Delivery,
+    DeliveryCreate,
+    DeliveryStatus,
+    DeliveryStatusUpdate,
+    Driver,
+    DriverAssignment,
+    DriverDelivery,
+)
 from app.schemas.error import ErrorResponse
 from app.services.delivery_service import DeliveryService
 
@@ -104,10 +112,11 @@ def list_deliveries(
 # Declared before /deliveries/{delivery_id}, so "mine" is not read as a delivery id
 @router.get(
     "/deliveries/mine",
-    response_model=list[Delivery],
+    response_model=list[DriverDelivery],
     summary="List my deliveries (driver)",
     description=(
-        "**Driver only.** The deliveries assigned to the signed-in driver, newest first. Other drivers' "
+        "**Driver only.** The deliveries assigned to the signed-in driver, newest first, each with the "
+        "`restaurant_id` to collect from and the `delivery_address` saved at checkout. Other drivers' "
         "deliveries are never included."
     ),
     responses=DRIVER_ONLY,
