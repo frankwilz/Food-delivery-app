@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_BACKOFF_MS, POLL_INTERVAL_MS, badgeText, createNotificationPoller, linkFor, notificationCalls,
+  MAX_BACKOFF_MS, POLL_INTERVAL_MS, badgeText, createNotificationBell, createNotificationPoller, linkFor,
+  notificationCalls,
 } from '../../frontend/notifications.mjs';
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -136,4 +137,150 @@ test('refresh asks now, for example after an action', async () => {
   screen.poller.start(); await flush();
   assert.equal(await screen.poller.refresh(), 2);
   assert.deepEqual(screen.counts, [2, 2]);
+});
+
+
+// --- The bell, with a small fake DOM like tests/frontend/reviews.test.mjs ---
+
+class Element {
+  constructor(tag, props = {}, children = []) {
+    this.tag = tag; this.events = {}; this.children = [];
+    Object.assign(this, props);
+    this.append(...children.flat());
+  }
+  append(...children) { this.children.push(...children.map(child => child instanceof Element ? child : String(child))); }
+  addEventListener(name, fn) { this.events[name] = fn; }
+  setAttribute(name, value) { this[name] = value; }
+  set textContent(value) { this.children = value === '' ? [] : [String(value)]; }
+  get textContent() { return this.children.map(child => child instanceof Element ? child.textContent : child).join(' '); }
+  all(predicate) {
+    return this.children.filter(child => child instanceof Element)
+      .flatMap(child => [...(predicate(child) ? [child] : []), ...child.all(predicate)]);
+  }
+  byClass(name) { return this.all(child => String(child.class || '').split(' ').includes(name)); }
+  async fire(name) { if (!this.disabled) await this.events[name]?.({ preventDefault() {} }); }
+}
+const el = (tag, props, ...children) => new Element(tag, props, children);
+
+const NOTES = [
+  { id: 2, order_id: 12, message: 'Your order #12 is on its way.', created_at: '2026-12-04T12:00:00Z', is_read: false },
+  { id: 1, order_id: 12, message: '<img src=x onerror=alert(1)>', created_at: '2026-12-04T11:00:00Z', is_read: true },
+];
+
+function bellSetup(handler = () => NOTES.map(note => ({ ...note }))) {
+  let user = { id: 2, role: 'customer' };
+  const calls = [], visited = [];
+  const bell = createNotificationBell({
+    el, getUser: () => user, navigate: hash => visited.push(hash),
+    request: async (path, options) => { calls.push({ path, options }); return handler(path, options); },
+  });
+  const [button, panel] = bell.node.children;
+  return { bell, button, panel, calls, visited, setUser(value) { user = value; } };
+}
+
+test('the bell badge shows the unread count and labels the button', () => {
+  const { bell, button } = bellSetup();
+  const badge = button.byClass('notif-count')[0];
+  assert.equal(badge.hidden, true);
+  assert.equal(button['aria-label'], 'Notifications');
+  bell.setCount(3);
+  assert.equal(badge.textContent, '3');
+  assert.equal(badge.hidden, false);
+  assert.equal(button['aria-label'], 'Notifications, 3 unread');
+  bell.setCount(42);
+  assert.equal(badge.textContent, '9+');
+});
+
+test('opening the bell loads the list; messages are plain text', async () => {
+  const { button, panel, calls } = bellSetup();
+  assert.equal(panel.hidden, true);
+  await button.fire('click'); await flush();
+  assert.equal(panel.hidden, false);
+  assert.equal(button['aria-expanded'], 'true');
+  assert.deepEqual(calls.map(call => call.path), ['/notifications']);
+  const items = panel.byClass('notif-item');
+  assert.equal(items.length, 2);
+  assert.match(items[0].class, /unread/);
+  assert.doesNotMatch(items[1].class, /unread/);
+  // The text is a string child, never parsed as HTML
+  assert.ok(items[1].byClass('notif-text')[0].children.includes('<img src=x onerror=alert(1)>'));
+  await button.fire('click');
+  assert.equal(panel.hidden, true);
+  assert.equal(button['aria-expanded'], 'false');
+});
+
+test('an empty list says so', async () => {
+  const { bell, panel } = bellSetup(() => []);
+  await bell.open(); await flush();
+  assert.match(panel.textContent, /No notifications yet/);
+});
+
+test('clicking an unread notification marks it read, closes the bell and opens the order', async () => {
+  const { bell, panel, calls, visited } = bellSetup((path, options) => options?.method === 'PATCH' ? {} : NOTES);
+  bell.setCount(1);
+  await bell.open(); await flush();
+  await panel.byClass('notif-item')[0].fire('click');
+  assert.deepEqual(calls[1], { path: '/notifications/2/read', options: { method: 'PATCH' } });
+  assert.deepEqual(visited, ['#/orders/12']);
+  assert.equal(bell.isOpen(), false);
+  assert.equal(bell.node.children[0].byClass('notif-count')[0].hidden, true);
+});
+
+test('a read notification only navigates; a driver goes to My deliveries', async () => {
+  const { bell, panel, calls, visited, setUser } = bellSetup();
+  setUser({ id: 5, role: 'driver' });
+  await bell.open(); await flush();
+  await panel.byClass('notif-item')[1].fire('click');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(visited, ['#/deliveries']);
+});
+
+test('if marking read fails the order still opens', async () => {
+  const { bell, panel, visited } = bellSetup((path, options) => {
+    if (options?.method === 'PATCH') throw new Error('offline');
+    return NOTES.map(note => ({ ...note }));
+  });
+  await bell.open(); await flush();
+  await panel.byClass('notif-item')[0].fire('click');
+  assert.deepEqual(visited, ['#/orders/12']);
+});
+
+test('mark all read clears the badge and every unread mark', async () => {
+  const { bell, panel, calls } = bellSetup((path, options) => options?.method === 'POST' ? { marked_read: 1 }
+    : NOTES.map(note => ({ ...note })));
+  bell.setCount(1);
+  await bell.open(); await flush();
+  await panel.byClass('notif-read-all')[0].fire('click');
+  assert.deepEqual(calls[1], { path: '/notifications/read-all', options: { method: 'POST' } });
+  assert.equal(panel.byClass('unread').length, 0);
+  assert.equal(panel.byClass('notif-read-all')[0].disabled, true);
+});
+
+test('a load error offers a retry', async () => {
+  let fail = true;
+  const { bell, panel } = bellSetup(() => { if (fail) throw new Error('503 Down'); return NOTES; });
+  await bell.open(); await flush();
+  assert.match(panel.textContent, /Could not load notifications \(503 Down\)/);
+  fail = false;
+  await panel.all(child => child.textContent === 'Retry')[0].fire('click'); await flush();
+  assert.equal(panel.byClass('notif-item').length, 2);
+});
+
+test("a list that arrives after the account changed is not shown", async () => {
+  let release;
+  const { bell, panel, setUser } = bellSetup(() => new Promise(resolve => { release = () => resolve(NOTES); }));
+  const opening = bell.open(); await flush();
+  setUser({ id: 1, role: 'customer' });
+  release(); await opening;
+  assert.equal(panel.byClass('notif-item').length, 0);
+});
+
+test('reset forgets the previous account', async () => {
+  const { bell, panel } = bellSetup();
+  bell.setCount(2);
+  await bell.open(); await flush();
+  bell.reset();
+  assert.equal(bell.isOpen(), false);
+  assert.equal(panel.byClass('notif-item').length, 0);
+  assert.equal(bell.node.children[0].byClass('notif-count')[0].hidden, true);
 });

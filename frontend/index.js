@@ -5,6 +5,7 @@ import { createShopping } from "./shopping.mjs";
 import { canManageOrders, statusLabel } from "./orders.mjs";
 import { isDriver } from "./deliveries.mjs";
 import { createReviews } from "./reviews.mjs";
+import { createNotificationBell, createNotificationPoller } from "./notifications.mjs";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -292,6 +293,19 @@ const accountViews = createAccountViews({ app, el, client, onSignedIn: () => { l
 const reviewViews = createReviews({ el, request, getUser: () => client.snapshot().user });
 const shopping = createShopping({ app, el, request, money, getUser: () => client.snapshot().user,
   navigate: hash => { location.hash = hash; }, toast });
+
+// ---------- Notifications ----------
+// The bell lives in the header; the poller keeps its unread badge current while someone is signed in
+const notificationBell = createNotificationBell({ el, request, getUser: () => client.snapshot().user,
+  // Re-render even when the notification points at the page already open
+  navigate: (hash) => { if (location.hash === hash) route(); else location.hash = hash; } });
+const notificationPoller = createNotificationPoller({ request, getUser: () => client.snapshot().user,
+  onCount: notificationBell.setCount, isHidden: () => document.hidden });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) notificationPoller.refresh(); });
+document.addEventListener("click", (e) => {
+  if (notificationBell.isOpen() && !notificationBell.contains(e.target)) notificationBell.close();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && notificationBell.isOpen()) notificationBell.close(); });
 function route() {
   const viewVersion = ++routeVersion;
   const m = location.hash.match(/^#\/restaurant\/(\d+)/);
@@ -316,6 +330,9 @@ function route() {
   else if (m) showDetail(m[1], viewVersion);
   else showHome(viewVersion);
   window.scrollTo(0, 0);
+  // An action on the previous page may have created notifications
+  notificationBell.close();
+  notificationPoller.refresh();
 }
 window.addEventListener("hashchange", route);
 
@@ -450,6 +467,7 @@ client.subscribe(({ user, loading, error }) => {
       canViewReports(user) ? el("a", { class: "account-link", href: "#/reports" }, "Reports") : "",
       el("a", { class: "account-link", href: "#/cart" }, "Cart"),
       el("a", { class: "account-link", href: "#/orders" }, "My orders"),
+      notificationBell.node,
       el("a", { class: "account-link", href: "#/account" }, user.name), signout);
   } else if (!loading) {
     nav.append(el("a", { class: "btn ghost", href: "#/signin" }, "Sign in"),
@@ -460,6 +478,9 @@ client.subscribe(({ user, loading, error }) => {
   const restored = previousLoading && !loading;
   previousUserId = user?.id ?? null;
   previousLoading = loading;
+  // Polling runs only while signed in, for the account signed in now; another account never sees the old list
+  if (identityChanged) notificationBell.reset();
+  if (user) notificationPoller.start(); else notificationPoller.stop();
   // Views that depend on who is signed in are redrawn on login, logout and restore (reports re-check the role)
   const sessionView = /^(#\/(account|cart|orders|order-queue|deliveries|reports)(\/|$)|#\/restaurant\/)/.test(location.hash);
   if (started && sessionView && (identityChanged || restored)) route();

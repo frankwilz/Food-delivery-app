@@ -85,3 +85,126 @@ export function createNotificationPoller({
 
   return { start, stop, refresh, isRunning: () => owner !== null };
 }
+
+/**
+ * The header bell: a button with the unread badge, and a dropdown of the caller's notifications.
+ *
+ * Opening it loads the newest notifications. Clicking one marks it read and opens its order (or My
+ * deliveries); "Mark all read" clears the badge. Messages are added as text, never as HTML. The
+ * unread count comes from `setCount`, which the poller calls.
+ */
+export function createNotificationBell({ el, request, getUser, navigate }) {
+  let count = 0;
+  let open = false;
+  let loaded = [];
+  let version = 0; // a list that arrives after the bell was closed, reopened or the account changed is ignored
+
+  const badge = el('span', { class: 'notif-count', 'aria-hidden': 'true', hidden: true });
+  const button = el('button', {
+    type: 'button', class: 'notif-bell', 'aria-haspopup': 'true', 'aria-expanded': 'false',
+    'aria-controls': 'notificationPanel', 'aria-label': 'Notifications',
+  }, el('span', { class: 'notif-icon', 'aria-hidden': 'true' }, '\u{1F514}'), badge);
+  const readAll = el('button', { type: 'button', class: 'text-link notif-read-all' }, 'Mark all read');
+  const list = el('ul', { class: 'notif-list' });
+  const message = el('p', { class: 'notif-msg', role: 'status' });
+  const panel = el('div', { class: 'notif-panel', id: 'notificationPanel', role: 'region', 'aria-label': 'Notifications', hidden: true },
+    el('div', { class: 'notif-head' }, el('strong', {}, 'Notifications'), readAll), message, list);
+  const node = el('div', { class: 'notif' }, button, panel);
+
+  function setCount(value) {
+    count = Math.max(0, Number(value) || 0);
+    badge.textContent = badgeText(count);
+    badge.hidden = count === 0;
+    button.setAttribute('aria-label', count ? `Notifications, ${count} unread` : 'Notifications');
+    readAll.disabled = count === 0;
+  }
+
+  function item(notification) {
+    const when = new Date(notification.created_at);
+    const entry = el('button', { type: 'button', class: 'notif-item' + (notification.is_read ? '' : ' unread') },
+      el('span', { class: 'notif-text' }, notification.message),
+      el('time', { class: 'notif-time', dateTime: notification.created_at }, when.toLocaleString()));
+    entry.addEventListener('click', () => choose(notification));
+    return el('li', {}, entry);
+  }
+
+  function render() {
+    list.textContent = '';
+    message.textContent = loaded.length ? '' : 'No notifications yet.';
+    list.append(...loaded.map(item));
+  }
+
+  async function load() {
+    const mine = ++version;
+    const account = getUser()?.id;
+    message.className = 'notif-msg';
+    message.textContent = 'Loading…';
+    list.textContent = '';
+    try {
+      const notifications = await request(...notificationCalls.list());
+      if (mine !== version || getUser()?.id !== account) return;
+      loaded = notifications;
+      render();
+    } catch (error) {
+      if (mine !== version || getUser()?.id !== account) return;
+      message.className = 'notif-msg error';
+      message.textContent = 'Could not load notifications (' + error.message + '). ';
+      const retry = el('button', { type: 'button', class: 'text-link' }, 'Retry');
+      retry.addEventListener('click', load);
+      message.append(retry);
+    }
+  }
+
+  async function choose(notification) {
+    const user = getUser();
+    if (!notification.is_read) {
+      try {
+        await request(...notificationCalls.markRead(notification.id));
+        notification.is_read = true;
+        setCount(count - 1);
+      } catch (_) { /* Opening the order matters more; the poller corrects the count. */ }
+    }
+    close();
+    navigate(linkFor(notification, user));
+  }
+
+  function show() {
+    open = true;
+    panel.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    return load();
+  }
+
+  function close() {
+    open = false;
+    version += 1;
+    panel.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  }
+
+  button.addEventListener('click', () => (open ? close() : show()));
+  readAll.addEventListener('click', async () => {
+    readAll.disabled = true;
+    try {
+      await request(...notificationCalls.readAll());
+      loaded = loaded.map((notification) => ({ ...notification, is_read: true }));
+      setCount(0);
+      render();
+    } catch (error) {
+      message.className = 'notif-msg error';
+      message.textContent = 'Could not mark them read (' + error.message + ').';
+      readAll.disabled = count === 0;
+    }
+  });
+
+  // Forget the previous account's list (e.g. on sign-out)
+  function reset() {
+    close();
+    loaded = [];
+    list.textContent = '';
+    setCount(0);
+  }
+
+  setCount(0);
+  return { node, setCount, open: show, close, reset, isOpen: () => open, contains: (target) => node.contains?.(target) };
+}
