@@ -18,7 +18,8 @@ NOT_FOUND = {404: {"model": ErrorResponse, "description": "Restaurant or menu it
 
 
 @router.get("/restaurants/{restaurant_id}/ratings", response_model=list[ItemRating], responses=NOT_FOUND,
-            summary="Food rating summaries for a restaurant's active menu")
+            summary="Food rating summaries for a restaurant's active menu",
+            description="Public summary of each active menu item's verified food reviews. An unrated item has a null average and zero count.")
 def ratings(restaurant_id: int, service: ReviewService = Depends(get_review_service)):
     return service.ratings(restaurant_id)
 
@@ -34,7 +35,8 @@ def item_reviews(restaurant_id: int, item_id: int,
 
 
 @router.get("/orders/{order_id}/reviews", response_model=list[OrderReview], responses=CUSTOMER_ONLY,
-            summary="Read your reviews for one order")
+            summary="Read your reviews for one order",
+            description="An active customer may read reviews attached to their own order. Other customers' orders return 404; managers and drivers are refused.")
 def order_reviews(order_id: int, account: dict = Depends(require_roles(CUSTOMER)),
                   service: ReviewService = Depends(get_review_service)):
     return service.list_for_order(order_id, account)
