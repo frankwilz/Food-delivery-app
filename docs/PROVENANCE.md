@@ -146,6 +146,13 @@ _Members: add any other tutorials, Stack Overflow answers, course materials or c
 | Frank Williams | `frontend/api.mjs` — **AI-GENERATED** | OpenAI Codex | Generated the shared HTTP/session client for consistent authenticated requests; the output was adapted into the account and ordering workflow. | Team members tested and reviewed the changes before committing. | [#90](https://github.com/frankwilz/Food-delivery-app/pull/90) |
 | AbdulHaady Oludare | `tests/test_checkout.py` — **AI-ASSISTED** | Claude Code (Anthropic) | Suggested cases for validating current menu prices at checkout; Abdul wrote the final test code. | Team members tested and reviewed the changes before committing. | [`a81e51c`](https://github.com/frankwilz/Food-delivery-app/commit/a81e51c5f0e087382502577bc19d260325d4cf41) |
 
+### Milestone 3 AI use examples
+
+| Student | Artifact and label | AI tool | Purpose and influence | Validation | PR or commit |
+| --- | --- | --- | --- | --- | --- |
+| Frank Williams | Frontend Dockerfile/nginx configuration, Compose deployment and README instructions — **AI-GENERATED** | OpenAI Codex | Generated the container packaging, local deployment configuration and instructions. | Built Linux amd64 images; checked served assets/module MIME types, CORS and login with the served HTTP client. Verified Compose startup, checkout, restart and container replacement with unchanged repository data. Two teammate approvals remain required. Independent clean-machine verification is pending #142. | [#161](https://github.com/frankwilz/Food-delivery-app/pull/161), [#162](https://github.com/frankwilz/Food-delivery-app/pull/162) |
+| Frank Williams | `OrderService.cancel` permission lookup refactor — **AI-GENERATED** | OpenAI Codex | Reused the existing `get_for_account` method to remove duplicate manager/owner lookup logic without changing cancellation rules. | Existing order lifecycle tests check ownership, manager/customer restrictions, errors and snapshots. Teammate review is pending. | See [M3 refactor ledger](milestone3/refactors.md). |
+
 ## Verification and release evidence
 
 - Current main [`a840197`](https://github.com/frankwilz/Food-delivery-app/commit/a840197ae8a736a36883d7b56c0903a19637ca3f): **538 Python / 27 Node tests passed**, including both real-server restart checks; all five committed JSON data files stayed unchanged. This includes merged #101/#103/#104/#105/#106/#107. It is the current code snapshot, not the final post-documentation release tag.
