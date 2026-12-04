@@ -27,6 +27,7 @@ DATA_FILES = {
 def isolated_data(tmp_path, monkeypatch):
     # Every test works on its own copy of the data files. The shared dependencies in
     # app/api/dependencies.py read the paths from app.core.config, so this is the only place to change them.
+    monkeypatch.setattr(config, "REVIEWS_FILE", tmp_path / "reviews.json")
     for setting, file_name in DATA_FILES.items():
         shutil.copy(REAL_DATA / file_name, tmp_path / file_name)
         monkeypatch.setattr(config, setting, tmp_path / file_name)
