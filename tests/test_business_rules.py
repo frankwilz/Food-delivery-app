@@ -27,6 +27,9 @@ REQUIRED_RULES = [
     "Relationships stay valid after restarts",
     "Orders only move along the allowed transitions, and only the right account can make each move",
     "A status change never rewrites the order's history",
+    "A delivery is only created for a `ready` order, and an order has at most one active delivery",
+    "Only an active driver can be assigned to a delivery",
+    "A delivery and its order never disagree after a successful status change",
 ]
 
 

@@ -487,6 +487,9 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 | Relationships stay valid after restarts | Repositories assign stable ids (`max + 1`) and save atomically; API removals keep referenced records, and orders keep snapshots of names, prices and the address | `tests/test_integration.py::test_customer_cart_and_order_persist_after_server_restarts`, `tests/test_workflow.py::test_representative_data_has_valid_relationships_and_totals`, `tests/test_orders.py::test_menu_price_change_after_checkout_does_not_change_the_order` |
 | Orders only move along the allowed transitions, and only the right account can make each move | `ORDER_TRANSITIONS` and `check_transition` in `app/services/order_service.py`, used by `OrderService.change_status` (manager) and `OrderService.cancel` (customer while `placed`, manager while `placed` or `preparing`) | `tests/test_order_statuses.py::test_every_other_move_is_refused_with_409`, `tests/test_order_lifecycle.py::test_invalid_transition_returns_409_and_leaves_the_file_unchanged`, `tests/test_order_lifecycle.py::test_customer_cannot_cancel_once_the_order_is_past_placed`, `tests/test_order_lifecycle.py::test_manager_cannot_cancel_a_ready_or_later_order` |
 | A status change never rewrites the order's history | `OrderRepository.update_status` writes only `status` and `updated_at`; items, prices, totals and the address stay as saved at checkout | `tests/test_order_lifecycle.py::test_status_change_leaves_the_snapshot_byte_for_byte_unchanged`, `tests/test_order_lifecycle.py::test_delivered_and_cancelled_orders_keep_their_history` |
+| A delivery is only created for a `ready` order, and an order has at most one active delivery | `DeliveryService.create_for_order` checks and creates under the deliveries and orders locks; a cancelled delivery can be followed by a new one | `tests/test_delivery_service.py::test_order_must_be_ready`, `tests/test_delivery_service.py::test_second_active_delivery_for_the_same_order_is_rejected`, `tests/test_delivery_service.py::test_two_managers_creating_at_once_make_one_delivery` |
+| A delivery and its order never disagree after a successful status change | `DeliveryService.update_status` checks both transition tables, then saves the order and the delivery under one `transaction`; a failed second save is finished by a retry (see [Delivery Lifecycle](#delivery-lifecycle)) | `tests/test_delivery_progress.py::test_the_whole_delivery_from_ready_to_delivered_stays_in_step`, `tests/test_delivery_progress.py::test_an_order_that_cannot_move_stops_the_delivery_too`, `tests/test_delivery_progress.py::test_delivery_save_failure_rolls_back_the_order_and_retry_succeeds` |
+| Only an active driver can be assigned to a delivery | `DeliveryService.get_driver`, used by `create_for_order` and `assign_driver`: the account must exist (`404`), have the `driver` role and be active (`409`) | `tests/test_delivery_service.py::test_a_non_driver_cannot_be_assigned`, `tests/test_delivery_service.py::test_a_deactivated_driver_cannot_be_assigned`, `tests/test_delivery_service.py::test_an_unknown_driver_is_404` |
 
 **Gap found and fixed (5.3):** the one-restaurant rule was only checked when an item was added. If `carts.json` was changed outside the API, checkout would accept a cart that mixed restaurants and save an order with another restaurant's item. `CheckoutService.prepare` now rechecks every item's restaurant with the same `DifferentRestaurantError` and refuses with `409`.
 
@@ -517,12 +520,47 @@ placed → preparing → ready → out_for_delivery → delivered
 | `placed` → `preparing` → `ready` | Manager | `PATCH /orders/{order_id}/status` with `{"status": "preparing"}` or `{"status": "ready"}` |
 | `placed` → `cancelled` | The customer who placed it, or a manager | `POST /orders/{order_id}/cancel` |
 | `preparing` → `cancelled` | Manager only | `POST /orders/{order_id}/cancel` |
+| `ready` → `out_for_delivery` → `delivered` | The delivery's driver, or a manager | Set by the delivery workflow when the delivery is picked up and completed; see [Delivery Lifecycle](#delivery-lifecycle) |
 
 - **Manager status changes (6.2):** `OrderService.change_status` checks and saves under the orders lock, so two managers cannot both move the same order. A move the table does not allow returns `409` and leaves `orders.json` unchanged; a status other than `preparing` or `ready` in the body is a `422`, because cancelling and the delivery statuses have their own workflows.
 - **Cancelling (6.3):** `OrderService.cancel` lets a customer cancel only their own order and only while it is `placed` (once the kitchen has started, `409` tells them to contact the restaurant); another customer's order is `404`, the same as for reads. A manager can cancel what the table allows. From `ready` on, nobody can cancel (`409`). Drivers get `403`. A cancelled order stays in `orders.json` and is still returned by `GET /orders` and `GET /orders/{order_id}`.
 - **Manager reads (6.4):** `GET /orders/all` lists every customer's orders newest first, with an optional `status` filter for the order queue (`OrderService.list_all`). A manager can also read any single order with `GET /orders/{order_id}` (`OrderService.get_for_account`); customers and drivers still only see their own, and `GET /orders` is still the caller's own list for everyone.
 - **Only the status changes.** Items, prices, totals and the delivery address are checkout snapshots and are never rewritten by a status change. `OrderRepository.update_status` writes only `status` and `updated_at` (when the status last changed; `null` for an order still as placed).
 - **Existing data:** orders saved in M2 have status `placed`, which is still valid, so `orders.json` loads unchanged.
+
+## Delivery Lifecycle
+
+Once an order is `ready`, a manager creates its delivery and assigns a driver; the driver then picks the food up and delivers it. Deliveries are stored in `data/deliveries.json` (`DeliveryRepository`), the statuses are defined once in `app/schemas/delivery.py` (`DELIVERY_STATUSES`), and the allowed moves are one table, `DELIVERY_TRANSITIONS` in `app/services/delivery_service.py`.
+
+```
+pending → assigned → picked_up → delivered
+   ↘         ↘
+    cancelled  cancelled
+```
+
+| From | Allowed next | What happens to the order |
+| --- | --- | --- |
+| `pending` | `assigned`, `cancelled` | Stays `ready`. A new delivery has no driver yet. |
+| `assigned` | `picked_up`, `cancelled` | Stays `ready`. The driver can still be changed. |
+| `picked_up` | `delivered` | Moves to `out_for_delivery`. The driver can no longer change. |
+| `delivered` | none (final) | Moves to `delivered`, so it counts toward revenue. |
+| `cancelled` | none (final) | Stays `ready`, so a new delivery can be created. |
+
+- **Creating (7.2):** `DeliveryService.create_for_order` only accepts an order that is `ready` (`409` otherwise, `404` for no such order). An order has at most one **active** delivery (`pending`, `assigned` or `picked_up`): a second one is `409`, while a cancelled delivery can be followed by a new one. Passing a driver creates the delivery as `assigned`, otherwise it is `pending`. The check and the save hold the deliveries and orders locks, so two managers cannot both create one.
+- **Assigning a driver (7.2):** `DeliveryService.assign_driver` sets the driver of a `pending` delivery (it becomes `assigned`) or changes the driver of an `assigned` one. The account must exist (`404`), have the `driver` role and be active (`409` for a customer, a manager or a deactivated driver). Once picked up, the driver cannot change (`409`).
+- **Progress and completion (7.3):** `DeliveryService.update_status` moves a delivery along the table. The assigned driver or a manager marks it `picked_up` and then `delivered` (`complete`); only a manager can cancel. Both moves need a driver on the delivery. Every move is checked against **both** tables (`check_delivery_transition` and the orders' `check_transition`) before anything is written, so a refused move (`409`) changes neither file.
+- **Who sees what:** a manager can read any delivery, a driver only those assigned to them, and a customer only the deliveries of their own orders. Anything else is `404`, as for orders, so ids of other people's deliveries are not revealed.
+
+### Keeping the order in step: write order and recovery (7.3)
+
+Picking up and completing change two files, `orders.json` and `deliveries.json`. `update_status` holds both locks (`transaction(deliveries, orders)`) for the whole call, validates everything first, then writes **the order first and the delivery second**, with the same timestamp on both.
+
+- **If the order save fails,** nothing has been written: both files are unchanged and the call can simply be repeated.
+- **If the delivery save fails after the order was saved,** the original orders are restored under both locks and the API returns a storage error. Retrying performs the original move normally. Snapshots and timestamps are restored too.
+- **If the process crashes between saves, or rollback also fails,** the order may remain one step ahead. Only the original pickup/completion can finish that interrupted move: it skips the already-saved order and saves the delivery with the order's timestamp. Cancellation and driver reassignment return `409` until recovery succeeds, so they cannot strand the order. After recovery the normal lifecycle rules apply.
+- **Why this order:** keeping the delivery at its previous status makes the interrupted move recognizable and retryable. JSON replacement is atomic per file, not across both files; this recovery protocol does not claim crash-atomic storage.
+- Covered by the isolated save-failure, rollback-failure, cancellation/reassignment and retry tests in `tests/test_delivery_progress.py`.
+
 
 ## Reports
 
