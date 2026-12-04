@@ -4,6 +4,7 @@ import { createAccountViews } from "./account.mjs";
 import { createShopping } from "./shopping.mjs";
 import { canManageOrders, statusLabel } from "./orders.mjs";
 import { isDriver } from "./deliveries.mjs";
+import { FAVOURITES_FILTER, createFavourites } from "./favourites.mjs";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -12,6 +13,7 @@ let sessionStorageForAPI = null;
 try { sessionStorageForAPI = window.sessionStorage; } catch (_) { /* Session works without persistence. */ }
 const client = createApiClient({ baseURL: $("apiBase").value, storage: sessionStorageForAPI });
 const request = (path, options) => client.request(path, options);
+const favourites = createFavourites({ request, getUser: () => client.snapshot().user });
 let routeVersion = 0;
 let started = false;
 
@@ -99,7 +101,7 @@ async function loadRestaurants() {
 function filtered() {
   const q = state.query.toLowerCase();
   return (state.restaurants || []).filter((r) =>
-    (state.cuisine === "All" || r.cuisine === state.cuisine) &&
+    (state.cuisine === "All" || r.cuisine === state.cuisine || (state.cuisine === FAVOURITES_FILTER && favourites.has(r.id))) &&
     (!q || [r.name, r.cuisine, r.address].some((v) => String(v).toLowerCase().includes(q))));
 }
 
@@ -108,9 +110,14 @@ function renderGrid() {
   if (!holder) return;
   holder.textContent = "";
   const list = filtered();
-  holder.append(el("p", { class: "count", role: "status" }, list.length + (list.length === 1 ? " restaurant to explore" : " restaurants to explore")));
+  const showingFavourites = state.cuisine === FAVOURITES_FILTER;
+  holder.append(el("p", { class: "count", role: "status" }, showingFavourites
+    ? list.length + (list.length === 1 ? " favourite restaurant" : " favourite restaurants")
+    : list.length + (list.length === 1 ? " restaurant to explore" : " restaurants to explore")));
   if (!list.length) {
-    holder.append(el("div", { class: "state" }, "No restaurants match your search. Try a different word or clear the cuisine filter."));
+    holder.append(el("div", { class: "state" }, showingFavourites && !favourites.ids().length
+      ? "No favourites yet. Open a restaurant and click Save to favourites to find it here."
+      : "No restaurants match your search. Try a different word or clear the cuisine filter."));
     return;
   }
   holder.append(el("div", { class: "grid" }, list.map((r) =>
@@ -118,7 +125,8 @@ function renderGrid() {
       banner(r),
       el("div", { class: "rbody" },
         el("div", { class: "card-heading" }, el("p", { class: "rname" }, r.name), el("span", { class: "card-arrow", "aria-hidden": "true" }, "↗")),
-        el("div", { class: "rmeta" }, ratingBadge(r), el("span", {}, r.cuisine)),
+        el("div", { class: "rmeta" }, favourites.has(r.id) ? el("span", { class: "fav-tag" }, "♥ Saved") : "",
+          ratingBadge(r), el("span", {}, r.cuisine)),
         el("div", { class: "addr" }, r.address))))));
 }
 
@@ -129,9 +137,13 @@ function renderChips() {
   holder.textContent = "";
   const cuisines = ["All", ...new Set(state.restaurants.map((r) => r.cuisine).filter(Boolean))].sort((a, b) =>
     a === "All" ? -1 : b === "All" ? 1 : a.localeCompare(b));
+  // Signed-in accounts get a Favourites chip first; signing out falls back to every cuisine
+  if (client.snapshot().user) cuisines.splice(1, 0, FAVOURITES_FILTER);
+  else if (state.cuisine === FAVOURITES_FILTER) state.cuisine = "All";
   cuisines.forEach((c) => {
     const chip = el("button", { class: "chip", type: "button", "aria-pressed": String(state.cuisine === c) },
-      el("span", { class: "chip-icon", "aria-hidden": "true" }, c === "All" ? "\u{1F37D}\uFE0F" : emojiFor(c)), c === "All" ? "All cuisines" : c);
+      el("span", { class: "chip-icon", "aria-hidden": "true" }, c === "All" ? "\u{1F37D}\uFE0F" : c === FAVOURITES_FILTER ? "♥" : emojiFor(c)),
+      c === "All" ? "All cuisines" : c);
     chip.addEventListener("click", () => { state.cuisine = c; renderChips(); renderGrid(); });
     holder.append(chip);
   });
@@ -148,6 +160,8 @@ async function showHome(viewVersion) {
   $("gridHolder").append(el("div", { class: "grid" }, [1, 2, 3, 4, 5, 6].map(() => el("div", { class: "skeleton" }))));
   try {
     if (!state.restaurants) await loadRestaurants();
+    // Favourites only decorate the page: if they fail to load, the restaurants are still shown
+    await favourites.load().catch(() => favourites.clear());
     if (viewVersion !== routeVersion) return;
     renderChips();
     renderGrid();
@@ -160,6 +174,28 @@ async function showHome(viewVersion) {
 }
 
 // ---------- Restaurant page ----------
+// Save / unsave toggle for signed-in accounts; nothing is shown when signed out
+function favouriteButton(r) {
+  if (!client.snapshot().user) return "";
+  const btn = el("button", { class: "btn ghost fav-btn", type: "button", "aria-pressed": "false" }, "♡ Save to favourites");
+  const show = (saved) => {
+    btn.setAttribute("aria-pressed", String(saved));
+    btn.textContent = saved ? "♥ Saved to favourites" : "♡ Save to favourites";
+  };
+  favourites.load().then(() => show(favourites.has(r.id))).catch(() => { /* The button still works; the API decides. */ });
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      const saved = await favourites.toggle(r.id);
+      show(saved);
+      toast(saved ? r.name + " saved to favourites" : r.name + " removed from favourites");
+    } catch (err) {
+      if (err.code !== "SESSION_CHANGED") toast("Could not update favourites (" + err.message + ")");
+    } finally { btn.disabled = false; }
+  });
+  return btn;
+}
+
 async function showDetail(id, viewVersion) {
   $("searchWrap").hidden = true;
   app.textContent = "";
@@ -178,6 +214,7 @@ async function showDetail(id, viewVersion) {
     return;
   }
   const menuHolder = el("div", {}, el("div", { class: "skeleton", style: "height:100px" }));
+  const saveBtn = favouriteButton(r);
   const addItemBtn = el("button", { class: "btn", type: "button", id: "openMenuCreate" }, "Add menu item");
   addItemBtn.hidden = !isManager();
   addItemBtn.addEventListener("click", () => openMenuDialog(r.id));
@@ -192,7 +229,8 @@ async function showDetail(id, viewVersion) {
           ratingBadge(r, " rating"),
           el("span", {}, r.cuisine),
           el("span", {}, r.address),
-          el("span", {}, r.is_open ? "Open now" : "Closed right now")))),
+          el("span", {}, r.is_open ? "Open now" : "Closed right now")),
+        saveBtn)),
     el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "Menu"), el("p", { class: "menu-image-note" }, "Illustrative food photography")), addItemBtn),
     menuHolder);
   try {
@@ -459,7 +497,8 @@ client.subscribe(({ user, loading, error }) => {
   previousLoading = loading;
   // Views that depend on who is signed in are redrawn on login, logout and restore (reports re-check the role)
   const sessionView = /^(#\/(account|cart|orders|order-queue|deliveries|reports)(\/|$)|#\/restaurant\/)/.test(location.hash);
-  if (started && sessionView && (identityChanged || restored)) route();
+  if (!user) favourites.clear();
+  if (started && (sessionView || onHome()) && (identityChanged || restored)) route();
 });
 
 app.append(el("div", { class: "state", role: "status" }, "Loading Food Delivery…"));

@@ -1,4 +1,6 @@
-import { ORDER_STATUSES, canCancel, canManageOrders, nextManagerStatus, orderCalls, statusLabel } from './orders.mjs';
+import {
+  ORDER_STATUSES, canCancel, canManageOrders, canReorder, nextManagerStatus, orderCalls, reorderSummary, statusLabel,
+} from './orders.mjs';
 import { ROLES } from './roles.mjs';
 import {
   canAssignDriver, canCancelDelivery, canCreateDelivery, deliveriesByOrder, deliveryCalls, deliveryProgress,
@@ -214,6 +216,7 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
         el('p', {}, 'Placed: ' + new Date(order.created_at).toLocaleString()),
         el('p', {}, 'Delivery address: ' + order.delivery_address), orderLines(order), totals(order));
       if (DELIVERY_STAGE.includes(order.status)) holder.append(deliverySection(order));
+      const actions = el('div', { class: 'order-actions' });
       // Offered only when the API would allow it; the API still checks the order's current status
       if (canCancel(order, getUser()?.role)) {
         const cancel = button('Cancel order', async () => {
@@ -229,8 +232,28 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
             catch { report(status, error); cancel.disabled = false; }
           }
         }, 'btn ghost');
-        holder.append(el('div', { class: 'order-actions' }, cancel, status));
-      } else if (refused) holder.append(status);
+        actions.append(cancel);
+      }
+      if (canReorder(order, getUser())) {
+        const again = button('Order again', async () => {
+          again.disabled = true;
+          status.className = 'form-msg'; status.textContent = 'Adding the items to your cart…';
+          try {
+            const result = await call(orderCalls.reorder(order.id));
+            if (!current()) return;
+            // Everything was added: go straight to the cart, priced at today's prices
+            if (!result.skipped.length) { toast(reorderSummary(result)); navigate('#/cart'); return; }
+            // Some items can't be ordered now: say which, and let the customer decide
+            status.className = 'form-msg';
+            status.textContent = reorderSummary(result) + ' ';
+            status.append(el('a', { href: '#/cart', class: 'text-link' }, 'Go to cart'));
+            again.disabled = false;
+          } catch (error) { if (current()) { report(status, error); again.disabled = false; } }
+        });
+        actions.append(again);
+      }
+      if (actions.children.length) { actions.append(status); holder.append(actions); }
+      else if (refused) holder.append(status);
       holder.append(el('a', { href: '#/orders', class: 'text-link' }, 'View all my orders'));
     }
   }

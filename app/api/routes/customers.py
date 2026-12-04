@@ -1,9 +1,13 @@
-from fastapi import APIRouter, Depends, status
+from typing import Annotated
 
-from app.api.dependencies import get_current_customer, get_customer_service
+from fastapi import APIRouter, Depends, Path, status
+
+from app.api.dependencies import get_current_customer, get_customer_service, get_favourite_service
 from app.schemas.customer import Customer, CustomerCreate, CustomerUpdate
 from app.schemas.error import ErrorResponse
+from app.schemas.restaurant import Restaurant
 from app.services.customer_service import CustomerService
+from app.services.favourite_service import FavouriteService
 
 router = APIRouter()
 
@@ -80,3 +84,65 @@ def deactivate_signed_in_customer(
     service: CustomerService = Depends(get_customer_service),
 ):
     return service.deactivate(customer["id"])
+
+
+# --- Favourite restaurants ---
+
+RESTAURANT_ID = Annotated[int, Path(ge=1, description="Id of the restaurant.")]
+
+
+@router.get(
+    "/customers/me/favourites",
+    response_model=list[Restaurant],
+    tags=["favourites"],
+    summary="List my favourite restaurants",
+    description=(
+        "Returns the restaurants the signed-in account has saved, most recently saved first, as they are now "
+        "(a renamed or closed restaurant shows its current name and `is_open`). Empty until one is saved."
+    ),
+    responses=SIGNED_IN,
+)
+def list_favourites(
+    customer: dict = Depends(get_current_customer),
+    service: FavouriteService = Depends(get_favourite_service),
+):
+    return service.list_for(customer["id"])
+
+
+@router.put(
+    "/customers/me/favourites/{restaurant_id}",
+    response_model=list[Restaurant],
+    tags=["favourites"],
+    summary="Save a restaurant as a favourite",
+    description=(
+        "Adds the restaurant to the signed-in account's favourites and returns the updated list. Saving one "
+        "that is already saved changes nothing, so the request can safely be repeated. A closed restaurant "
+        "can be saved. No request body."
+    ),
+    responses={**SIGNED_IN, 404: {"model": ErrorResponse, "description": "The restaurant does not exist"}},
+)
+def add_favourite(
+    restaurant_id: RESTAURANT_ID,
+    customer: dict = Depends(get_current_customer),
+    service: FavouriteService = Depends(get_favourite_service),
+):
+    return service.add(customer["id"], restaurant_id)
+
+
+@router.delete(
+    "/customers/me/favourites/{restaurant_id}",
+    response_model=list[Restaurant],
+    tags=["favourites"],
+    summary="Remove a favourite restaurant",
+    description=(
+        "Removes the restaurant from the signed-in account's favourites and returns the updated list. "
+        "Removing one that is not saved changes nothing."
+    ),
+    responses=SIGNED_IN,
+)
+def remove_favourite(
+    restaurant_id: RESTAURANT_ID,
+    customer: dict = Depends(get_current_customer),
+    service: FavouriteService = Depends(get_favourite_service),
+):
+    return service.remove(customer["id"], restaurant_id)
