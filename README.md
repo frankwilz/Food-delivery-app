@@ -579,9 +579,11 @@ Demo with the committed data: order 8 is `ready` and its delivery 5 is `pending`
 Picking up and completing change two files, `orders.json` and `deliveries.json`. `update_status` holds both locks (`transaction(deliveries, orders)`) for the whole call, validates everything first, then writes **the order first and the delivery second**, with the same timestamp on both.
 
 - **If the order save fails,** nothing has been written: both files are unchanged and the call can simply be repeated.
-- **If the delivery save fails after the order was saved,** the order is one step ahead (e.g. `out_for_delivery` while its delivery still says `assigned`). Repeating the same call recovers: the delivery move is still allowed, and the order is already where this move puts it, so that write is skipped and only the delivery is saved. This is the same idea as checkout, which saves the order before closing the cart and finishes the job if a retry finds the order already saved.
-- **Why this order:** writing the delivery first would leave a delivery marked done whose order never moved, and a retry would then be refused, because the delivery has already made that move. The order is also what customers and the reports read, so it should never lag behind.
-- Proved by `tests/test_delivery_progress.py::test_if_the_delivery_save_fails_the_order_is_ahead_and_a_retry_finishes_the_job` and `tests/test_delivery_progress.py::test_if_the_order_save_fails_nothing_changes`.
+- **If the delivery save fails after the order was saved,** the original orders are restored under both locks and the API returns a storage error. Retrying performs the original move normally. Snapshots and timestamps are restored too.
+- **If the process crashes between saves, or rollback also fails,** the order may remain one step ahead. Only the original pickup/completion can finish that interrupted move: it skips the already-saved order and saves the delivery with the order's timestamp. Cancellation and driver reassignment return `409` until recovery succeeds, so they cannot strand the order. After recovery the normal lifecycle rules apply.
+- **Why this order:** keeping the delivery at its previous status makes the interrupted move recognizable and retryable. JSON replacement is atomic per file, not across both files; this recovery protocol does not claim crash-atomic storage.
+- Covered by the isolated save-failure, rollback-failure, cancellation/reassignment and retry tests in `tests/test_delivery_progress.py`.
+
 
 ## Reports
 

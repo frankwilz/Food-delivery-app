@@ -2,6 +2,17 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+# Every account role. Code refers to these names, never to the strings themselves (tests/test_roles.py
+# checks that), so a typo is an import error instead of a check that silently never matches.
+# What each role may do is in the README's Roles and "Every route and who may call it" tables.
+CUSTOMER = "customer"
+MANAGER = "manager"
+DRIVER = "driver"
+
+ROLES = (CUSTOMER, MANAGER, DRIVER)
+
+Role = Literal[ROLES]
+
 # Deliberately simple: one "@", no spaces, and a dot in the domain
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
@@ -24,7 +35,7 @@ class Customer(CustomerBase):
     """Response model. It has no password fields, so a password hash can never be returned."""
 
     id: int = Field(description="Stable, server-assigned identifier.")
-    role: Literal["customer", "manager", "driver"] = Field(
+    role: Role = Field(
         description="`customer`, `manager` or `driver`. Registration always creates a `customer`."
     )
     is_active: bool = Field(description="False once the account has been deactivated.")

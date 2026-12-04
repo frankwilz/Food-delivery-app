@@ -267,29 +267,78 @@ def test_who_can_read_a_delivery(demo):
 # --- a failed save, and recovery ---
 
 
-def test_if_the_delivery_save_fails_the_order_is_ahead_and_a_retry_finishes_the_job(demo, monkeypatch):
-    delivery_id = assigned_to_eli()
+@pytest.mark.parametrize("move", [PICKED_UP, DELIVERED])
+def test_delivery_save_failure_rolls_back_the_order_and_retry_succeeds(demo, monkeypatch, move):
+    delivery_id = assigned_to_eli() if move == PICKED_UP else PICKED_UP_DELIVERY
+    before = file_bytes()
     real_update = DeliveryRepository.update
 
     def failing_update(self, *args, **kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(DeliveryRepository, "update", failing_update)
+    with pytest.raises(OSError, match="disk full"):
+        service().update_status(ELI, delivery_id, move)
+    assert file_bytes() == before
+    assert_in_step(delivery_id)
+
+    monkeypatch.setattr(DeliveryRepository, "update", real_update)
+    service().update_status(ELI, delivery_id, move)
+    assert_in_step(delivery_id)
+
+
+@pytest.mark.parametrize("move", [PICKED_UP, DELIVERED])
+def test_failed_rollback_blocks_other_moves_but_allows_the_original_retry(demo, monkeypatch, move):
+    delivery_id = assigned_to_eli() if move == PICKED_UP else PICKED_UP_DELIVERY
+    real_update, real_save = DeliveryRepository.update, OrderRepository.save
+    saves = 0
+
+    def failing_update(self, *args, **kwargs):
+        raise OSError("delivery save failed")
+
+    def fail_rollback(self, records):
+        nonlocal saves
+        saves += 1
+        if saves > 1:
+            raise OSError("rollback failed")
+        return real_save(self, records)
+
+    monkeypatch.setattr(DeliveryRepository, "update", failing_update)
+    monkeypatch.setattr(OrderRepository, "save", fail_rollback)
+    with pytest.raises(OSError, match="delivery save failed"):
+        service().update_status(ELI, delivery_id, move)
+    assert saves == 2
+    order_id = delivery(delivery_id)["order_id"]
+    saved_order = order(order_id)
+    assert saved_order["status"] == ("out_for_delivery" if move == PICKED_UP else "delivered")
+
+    monkeypatch.setattr(DeliveryRepository, "update", real_update)
+    monkeypatch.setattr(OrderRepository, "save", real_save)
+    before = file_bytes()
+    with pytest.raises(ConflictError):
+        service().update_status(DEV, delivery_id, CANCELLED)
+    with pytest.raises(ConflictError):
+        service().assign_driver(delivery_id, ELI["id"])
+    assert file_bytes() == before
+
+    service().update_status(ELI, delivery_id, move)
+    assert order(order_id) == saved_order
+    assert delivery(delivery_id)["updated_at"] == saved_order["updated_at"]
+    assert_in_step(delivery_id)
+
+
+def test_cancellation_after_a_rolled_back_pickup_does_not_strand_the_order(demo, monkeypatch):
+    delivery_id = assigned_to_eli()
+    real_update = DeliveryRepository.update
+    def failing_update(self, *args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr(DeliveryRepository, "update", failing_update)
     with pytest.raises(OSError):
         service().update_status(ELI, delivery_id, PICKED_UP)
-
-    # The order was saved first; the delivery still shows its old status
-    assert order(READY_ORDER)["status"] == "out_for_delivery"
-    assert delivery(delivery_id)["status"] == ASSIGNED
-
-    # Retrying the same call skips the order (already there) and saves the delivery
     monkeypatch.setattr(DeliveryRepository, "update", real_update)
-    order_before_retry = order(READY_ORDER)
-    moved = service().update_status(ELI, delivery_id, PICKED_UP)
-
-    assert moved["status"] == PICKED_UP
-    assert order(READY_ORDER) == order_before_retry
-    assert_in_step(delivery_id)
+    service().update_status(DEV, delivery_id, CANCELLED)
+    assert order(READY_ORDER)["status"] == "ready"
+    assert service().create_for_order(READY_ORDER)["status"] == PENDING
 
 
 def test_if_the_order_save_fails_nothing_changes(demo, monkeypatch):

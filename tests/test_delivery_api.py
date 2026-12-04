@@ -14,6 +14,7 @@ from app.core import config
 from app.core.config import BASE_DIR
 from app.core.security import create_access_token
 from app.main import app
+from app.repositories.delivery_repository import DeliveryRepository
 
 ANA, BEN, DEV, ELI = 1, 2, 4, 5  # a customer, the customer of orders 7 and 8, the manager, the driver
 READY_ORDER, PENDING_DELIVERY = 8, 5
@@ -64,6 +65,41 @@ def free_ready_order() -> None:
 
 
 # --- the full flow over HTTP ---
+
+
+@pytest.mark.parametrize("move", ["picked_up", "delivered"])
+def test_second_save_error_is_500_and_keeps_order_and_delivery_consistent(client, demo, monkeypatch, move):
+    delivery_id = PENDING_DELIVERY if move == "picked_up" else PICKED_UP_DELIVERY
+    if move == "picked_up":
+        assert client.patch(f"/deliveries/{delivery_id}/driver", json={"driver_id": ELI}, headers=as_(DEV)).status_code == 200
+    before = file_bytes()
+    real_update = DeliveryRepository.update
+    def fail(self, *args, **kwargs):
+        raise OSError("simulated delivery save failure")
+    monkeypatch.setattr(DeliveryRepository, "update", fail)
+    response = client.patch(f"/deliveries/{delivery_id}/status", json={"status": move}, headers=as_(ELI))
+    assert_error(response, 500, "Data storage error")
+    assert file_bytes() == before
+    monkeypatch.setattr(DeliveryRepository, "update", real_update)
+    assert client.patch(f"/deliveries/{delivery_id}/status", json={"status": move}, headers=as_(ELI)).status_code == 200
+
+
+def test_cannot_cancel_or_reassign_a_pickup_interrupted_by_a_crash(client, demo):
+    assert client.patch(f"/deliveries/{PENDING_DELIVERY}/driver", json={"driver_id": ELI}, headers=as_(DEV)).status_code == 200
+    # Simulate a crash between the order save and the delivery save.
+    records = json.loads(config.ORDERS_FILE.read_text())
+    for record in records:
+        if record["id"] == READY_ORDER:
+            record["status"] = "out_for_delivery"
+            record["updated_at"] = "2026-12-03T20:00:00+00:00"
+    config.ORDERS_FILE.write_text(json.dumps(records))
+    before = file_bytes()
+    assert_error(client.patch(f"/deliveries/{PENDING_DELIVERY}/status", json={"status": "cancelled"}, headers=as_(DEV)), 409, "incomplete")
+    assert_error(client.patch(f"/deliveries/{PENDING_DELIVERY}/driver", json={"driver_id": ELI}, headers=as_(DEV)), 409, "incomplete")
+    assert file_bytes() == before
+    repaired = client.patch(f"/deliveries/{PENDING_DELIVERY}/status", json={"status": "picked_up"}, headers=as_(ELI))
+    assert repaired.status_code == 200
+    assert repaired.json()["updated_at"] == "2026-12-03T20:00:00Z"
 
 
 def test_ready_to_delivered_over_http(client, demo):
