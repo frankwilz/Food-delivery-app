@@ -2,7 +2,7 @@ from app.core.errors import ConflictError, EmptyUpdateError, ForbiddenError, Not
 from app.core.security import hash_password
 from app.repositories.customer_repository import CustomerRepository
 from app.repositories.json_repository import transaction
-from app.schemas.customer import CustomerCreate, CustomerUpdate
+from app.schemas.customer import CUSTOMER, CustomerCreate, CustomerUpdate
 
 
 class DuplicateEmailError(ConflictError):
@@ -39,7 +39,7 @@ class CustomerService:
                 {
                     **fields,
                     "password_hash": password_hash,
-                    "role": "customer",  # self-registration can never create a manager or a driver
+                    "role": CUSTOMER,  # self-registration can never create a manager or a driver
                     "is_active": True,
                 }
             )

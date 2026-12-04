@@ -1,4 +1,5 @@
-import { canViewReports, createApiClient } from "./api.mjs";
+import { createApiClient } from "./api.mjs";
+import { canViewReports, isManager as hasManagerRole } from "./roles.mjs";
 import { createAccountViews } from "./account.mjs";
 import { createShopping } from "./shopping.mjs";
 import { canManageOrders, statusLabel } from "./orders.mjs";
@@ -67,7 +68,7 @@ function foodPhoto(...descriptions) {
   return el("div", { class: "food-photo", role: "img", "aria-label": `Illustrative ${FOOD[tile].label} photograph`,
     style: `--food-x:${(tile % 4) * 100 / 3}%;--food-y:${Math.floor(tile / 4) * 100}%;` });
 }
-const isManager = () => client.snapshot().user?.role === "manager";
+const isManager = () => hasManagerRole(client.snapshot().user);
 const onHome = () => !location.hash || location.hash === "#/";
 // Adding a restaurant only makes sense from the restaurant list, not inside one restaurant
 const updateCreateButton = () => { $("openCreate").hidden = !isManager() || !onHome(); };
@@ -339,7 +340,7 @@ $("apiBase").addEventListener("change", () => {
 // ---------- Create restaurant ----------
 const dialog = $("createDialog");
 $("openCreate").addEventListener("click", () => {
-  if (client.snapshot().user?.role !== "manager") return;
+  if (!isManager()) return;
   $("formMsg").textContent = "";
   dialog.showModal();
 });
@@ -429,9 +430,9 @@ let previousUserId = null;
 let previousLoading = false;
 client.subscribe(({ user, loading, error }) => {
   updateCreateButton();
-  if ($("openMenuCreate")) $("openMenuCreate").hidden = !user || user.role !== "manager";
+  if ($("openMenuCreate")) $("openMenuCreate").hidden = !hasManagerRole(user);
   if (!user && dialog.open) dialog.close();
-  if ((!user || user.role !== "manager") && menuDialog.open) menuDialog.close();
+  if (!hasManagerRole(user) && menuDialog.open) menuDialog.close();
   const nav = $("sessionNav");
   nav.textContent = "";
   if (user) {
