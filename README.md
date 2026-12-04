@@ -685,6 +685,16 @@ Run the test suite from the repository root:
 python -m pytest -q
 ```
 
+For just the five M3 scenarios (9.5), run `python -m pytest -q tests/test_m3_scenarios.py`. These authenticated API scenarios use the six temporary JSON stores from `tests/conftest.py`, with no service mocks or direct writes to order/delivery state. The existing Python 3.11/3.13 GitHub Actions jobs discover and run all five as part of the full suite.
+
+| M3 scenario | What is checked |
+| --- | --- |
+| Standard fulfillment | Customer cart/checkout → manager kitchen progression and driver assignment → driver pickup/completion → customer progress and all three manager reports. Revenue starts only after delivery. |
+| Item unavailable before checkout | Checkout returns `409`, all six stores remain unchanged, no partial order/delivery exists, and checkout succeeds after availability is restored. |
+| Menu price change | Checkout uses the current price; later menu changes cannot rewrite the saved order. |
+| Address change | A new checkout uses the current address, including changes after adding to the cart; the previous order retains its original address. |
+| Cancellation and invalid transitions | Eligible customer/manager cancellations succeed; skipping steps, cancelling too late, duplicate cancellation and moving completed deliveries are refused without data changes. Cancelled orders never count as delivered revenue. |
+
 Run the frontend HTTP/session and ordering tests with Node.js 22 or newer (Node is only needed for these tests, not to serve the frontend):
 
 ```bash
@@ -710,6 +720,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |
 | `tests/test_concurrency.py` | Concurrent JSON changes, unique IDs, active-cart creation and one order per cart within one server process. |
 | `tests/test_demo_scenarios.py`, `tests/test_regressions.py` | Full subsystem/demo scenarios and reproductions of the checkout/cart race fixed in PR #95; restored through the 5.8 PR. |
+| `tests/test_m3_scenarios.py` | The five authenticated M3 workflows (9.5): fulfillment through delivery/reports, unavailable checkout with no partial writes, current pricing, address snapshots, eligible cancellation and invalid transitions. All six JSON stores are isolated; saved relationships and read-only reports are checked. |
 | `tests/test_workflow.py` | Five-file data consistency, the seeded checkout demo, and a new customer's registration → login → browsing → cart → checkout → order retrieval. |
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
 | `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, and a report discarded after sign-out. |
