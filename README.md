@@ -514,6 +514,10 @@ A protected route answers `401` without a valid token, and `403` for a deactivat
 | `GET` | `/restaurants/{restaurant_id}/menu/{item_id}/reviews` | Anyone | Paginated food reviews; no customer or order identifiers. |
 | `GET` | `/orders/{order_id}/reviews` | Customer | Only the customer's own order (otherwise `404`). |
 | `POST` | `/orders/{order_id}/reviews` | Customer | Own delivered order and purchased item only; duplicate `409`. |
+| `GET` | `/notifications` | Any signed-in account | Own notifications only, newest first; `?unread=true`, `?limit=` (1–100, default 50). |
+| `GET` | `/notifications/unread-count` | Any signed-in account | Own notifications only. |
+| `PATCH` | `/notifications/{notification_id}/read` | Any signed-in account | Own notification only (another account's is `404`). |
+| `POST` | `/notifications/read-all` | Any signed-in account | Own notifications only. |
 
 ### Roles
 

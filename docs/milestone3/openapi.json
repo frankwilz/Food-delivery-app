@@ -3461,6 +3461,309 @@
           }
         }
       }
+    },
+    "/notifications": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List my notifications",
+        "description": "The signed-in account's notifications about its orders and deliveries, newest first. Other accounts' notifications are never included. Pass `unread=true` for only the unread ones.",
+        "operationId": "list_notifications_notifications_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "unread",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Only unread notifications.",
+              "default": false,
+              "title": "Unread"
+            },
+            "description": "Only unread notifications."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "The most notifications to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most notifications to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  },
+                  "title": "Response List Notifications Notifications Get"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account has been deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notifications/unread-count": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Count my unread notifications",
+        "description": "How many of the signed-in account's notifications are unread. The frontend polls this for the bell.",
+        "operationId": "unread_count_notifications_unread_count_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCount"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account has been deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/notifications/{notification_id}/read": {
+      "patch": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark one notification read",
+        "description": "Marks one of the signed-in account's notifications read and returns it. Marking it again changes nothing. A notification that does not exist and one that belongs to another account both return 404.",
+        "operationId": "mark_read_notifications__notification_id__read_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "The identifier of one of the caller's notifications.",
+              "title": "Notification Id"
+            },
+            "description": "The identifier of one of the caller's notifications."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notification"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account has been deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such notification for this account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notifications/read-all": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark all my notifications read",
+        "description": "Marks every unread notification of the signed-in account read, and says how many changed.",
+        "operationId": "mark_all_read_notifications_read_all_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkAllReadResult"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account has been deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -4131,6 +4434,20 @@
           "password": "Ana-demo-2026"
         }
       },
+      "MarkAllReadResult": {
+        "properties": {
+          "marked_read": {
+            "type": "integer",
+            "title": "Marked Read",
+            "description": "How many notifications this request marked read (0 if none were unread)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "marked_read"
+        ],
+        "title": "MarkAllReadResult"
+      },
       "MenuItem": {
         "properties": {
           "name": {
@@ -4308,6 +4625,84 @@
         "type": "object",
         "title": "MenuItemUpdate",
         "description": "Partial update: only the fields provided by the client are changed."
+      },
+      "Notification": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id",
+            "description": "Stable, server-assigned identifier."
+          },
+          "recipient_id": {
+            "type": "integer",
+            "title": "Recipient Id",
+            "description": "The account this notification is for (always the caller)."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "order_placed",
+              "new_order",
+              "order_preparing",
+              "order_ready",
+              "order_cancelled",
+              "order_cancelled_by_customer",
+              "driver_assigned",
+              "delivery_assigned",
+              "delivery_reassigned",
+              "order_out_for_delivery",
+              "order_delivered",
+              "delivery_cancelled"
+            ],
+            "title": "Type",
+            "description": "What happened, e.g. `order_preparing` or `delivery_assigned`."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "A short, plain-text message to show as it is."
+          },
+          "order_id": {
+            "type": "integer",
+            "title": "Order Id",
+            "description": "The order this is about."
+          },
+          "delivery_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Id",
+            "description": "The delivery this is about, for delivery events."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "When it was created (UTC)."
+          },
+          "is_read": {
+            "type": "boolean",
+            "title": "Is Read",
+            "description": "False until the recipient marks it read."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "recipient_id",
+          "type",
+          "message",
+          "order_id",
+          "created_at",
+          "is_read"
+        ],
+        "title": "Notification",
+        "description": "A message for one account about a change to an order or delivery. Only its recipient can read it."
       },
       "Order": {
         "properties": {
@@ -4858,6 +5253,20 @@
         ],
         "title": "TopItem",
         "description": "One row of `GET /reports/top-items`."
+      },
+      "UnreadCount": {
+        "properties": {
+          "unread": {
+            "type": "integer",
+            "title": "Unread",
+            "description": "How many of the caller's notifications are unread."
+          }
+        },
+        "type": "object",
+        "required": [
+          "unread"
+        ],
+        "title": "UnreadCount"
       },
       "ValidationError": {
         "properties": {
