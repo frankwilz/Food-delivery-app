@@ -118,12 +118,16 @@ def get_checkout_service(
     cart_service: CartService = Depends(get_cart_service),
     menu_service: MenuService = Depends(get_menu_service),
     orders: OrderRepository = Depends(get_order_repository),
+    notifier: Notifier = Depends(get_notifier),
 ) -> CheckoutService:
-    return CheckoutService(customer_service, carts, restaurants, cart_service, menu_service, orders)
+    return CheckoutService(customer_service, carts, restaurants, cart_service, menu_service, orders, notifier)
 
 
-def get_order_service(orders: OrderRepository = Depends(get_order_repository)) -> OrderService:
-    return OrderService(orders)
+def get_order_service(
+    orders: OrderRepository = Depends(get_order_repository),
+    notifier: Notifier = Depends(get_notifier),
+) -> OrderService:
+    return OrderService(orders, notifier)
 
 
 def get_delivery_service(
