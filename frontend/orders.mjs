@@ -1,3 +1,5 @@
+import { ROLES, isManager } from "./roles.mjs";
+
 // Order statuses and which buttons to offer. This only decides what the page shows: the API checks
 // every move again (ORDER_TRANSITIONS and the role checks in app/services/order_service.py).
 export const ORDER_STATUSES = Object.freeze(["placed", "preparing", "ready", "out_for_delivery", "delivered", "cancelled"]);
@@ -19,12 +21,12 @@ export const nextManagerStatus = (order) => MANAGER_NEXT[order?.status] ?? null;
 
 // POST /orders/{id}/cancel: a customer while placed, a manager while placed or preparing
 export function canCancel(order, role) {
-  if (role === "manager") return order?.status === "placed" || order?.status === "preparing";
-  if (role === "customer") return order?.status === "placed";
+  if (role === ROLES.MANAGER) return order?.status === "placed" || order?.status === "preparing";
+  if (role === ROLES.CUSTOMER) return order?.status === "placed";
   return false;
 }
 
-export const canManageOrders = (user) => user?.role === "manager";
+export const canManageOrders = isManager;
 
 // The three order-management calls, as request paths and options for the shared API client
 const json = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

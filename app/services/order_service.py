@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from app.core.errors import ConflictError, NotFoundError
 from app.repositories.json_repository import transaction
 from app.repositories.order_repository import OrderRepository
+from app.schemas.customer import MANAGER
 from app.schemas.order import (
     CANCELLED,
     DELIVERED,
@@ -27,9 +28,6 @@ ORDER_TRANSITIONS: dict[str, tuple[str, ...]] = {
 
 # Statuses an order never leaves
 FINAL_STATUSES = frozenset(status for status, following in ORDER_TRANSITIONS.items() if not following)
-
-
-MANAGER_ROLE = "manager"
 
 
 def now() -> str:
@@ -108,7 +106,7 @@ class OrderService:
 
     def get_for_account(self, account: dict, order_id: int) -> dict:
         """A manager can read any order (6.4); everyone else only their own (404 otherwise)."""
-        if account["role"] == MANAGER_ROLE:
+        if account["role"] == MANAGER:
             return self.get(order_id)
         return self.get_for_customer(account["id"], order_id)
 
@@ -143,7 +141,7 @@ class OrderService:
         order stays in orders.json with its snapshot, so it can still be retrieved."""
         with transaction(self.order_repository):
             order = self.get_for_account(account, order_id)
-            if account["role"] != MANAGER_ROLE and order["status"] != PLACED:
+            if account["role"] != MANAGER and order["status"] != PLACED:
                 raise CustomerCannotCancelError(order)
             check_transition(order["status"], CANCELLED)
             return self.order_repository.update_status(order_id, CANCELLED, now())
