@@ -12,9 +12,56 @@ The current website has a **lime-green food-photo homepage**, restaurant search,
 
 ## Requirements
 
+For the Docker demo, use [Run with Docker Compose](#run-with-docker-compose-m3). Python is only needed for local development.
+
 - Python 3.11 or newer
 - `pip`
 - Git
+
+## Run with Docker Compose (M3)
+
+Install and start Docker Desktop (or Docker Engine with Compose v2). Ports **5500** and **8000** must be free. The containers use the committed demo catalog, including the M3 order history; they do not download the optional Kaggle catalog.
+
+From the repository root, load the two supplied image archives, then start the app:
+
+```bash
+docker load -i backend-m3.tar
+docker load -i frontend-m3.tar
+docker compose -f docs/milestone3/docker-compose.yml up -d
+```
+
+Compose uses the loaded `food-delivery-backend:m3` and `food-delivery-frontend:m3` images without building or pulling. These are Linux amd64 images; Docker Desktop can run them on Apple Silicon through emulation. Final assessed archive links and the release SHA will be recorded with the M3 release after independent deployment verification.
+
+Open **http://localhost:5500** for the website, **http://127.0.0.1:8000/docs** for OpenAPI, or **http://127.0.0.1:8000/health** for the health check. Keep the frontend's API address at `http://127.0.0.1:8000`; the browser connects to the published host port. Demo accounts and passwords are listed under [Representative Data](#representative-data). For example, sign in as `ben.carter@example.com` with `Ben-demo-2026` to try customer ordering, or `dev.patel@example.com` with `Dev-demo-2026` for manager reports and the order queue.
+
+The backend's named volume is initialized with image seed files on first start. It preserves accounts, carts, orders and deliveries across restarts and container replacement, without changing repository files. Compose sets `DATA_DIR` and a stable signing key, so no `.env` setup is needed and existing login tokens survive restarts until they expire. The included key is for this local demo; use a private signing key for a real deployment.
+
+```bash
+docker compose -f docs/milestone3/docker-compose.yml ps
+docker compose -f docs/milestone3/docker-compose.yml logs
+docker compose -f docs/milestone3/docker-compose.yml restart
+docker compose -f docs/milestone3/docker-compose.yml down
+```
+
+`down` retains saved data. To deliberately reset the demo and erase its saved accounts/orders, use `down --volumes`, then start again. An existing volume keeps its data when images change; updated seeds only initialize a new volume.
+
+Developers can build and export the same image names from the repository root:
+
+```bash
+docker build --platform linux/amd64 -f docs/milestone3/Dockerfile.backend -t food-delivery-backend:m3 .
+docker build --platform linux/amd64 -f docs/milestone3/Dockerfile.frontend -t food-delivery-frontend:m3 .
+docker save -o backend-m3.tar food-delivery-backend:m3
+docker save -o frontend-m3.tar food-delivery-frontend:m3
+```
+
+Build both final submission images from the same assessed commit. Final release archives, member refactor evidence and the independent clean-machine check remain tracked in the M3 issues.
+
+## Known limitations
+
+- JSON locks protect threads in one backend process. Run one Uvicorn worker; multiple processes or backend replicas need shared storage locking or a database.
+- Atomic replacement protects each JSON file separately. Updates spanning two files are not crash-atomic; checkout saves the order first and recovers the cart on retry. Delivery save errors roll the order back; interrupted moves block cancellation/reassignment until the original move is retried (see Delivery Lifecycle).
+- Docker volumes retain existing data rather than merging new seed files. A deliberate volume reset erases saved state.
+- The Compose deployment is a local demo with HTTP, demo accounts and a fixed demo signing key. Final image exports and independent deployment verification remain pending in the M3 issues.
 
 ## Setup
 
