@@ -1,4 +1,6 @@
 fastapi>=0.115
+# FastAPI's telemetry logger calls require the pre-1.46 positional API.
+opentelemetry-api>=1.44,<1.46
 uvicorn[standard]>=0.30
 pydantic>=2.7
 pytest>=8.0
