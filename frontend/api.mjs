@@ -16,11 +16,6 @@ export class SessionChangedError extends Error {
   }
 }
 
-// Who may see the reports page. Mirrors REPORTING_ROLES in app/api/dependencies.py (#123: managers only);
-// the API still checks the role on every report request.
-export const REPORTING_ROLES = Object.freeze(["manager"]);
-export const canViewReports = (user) => REPORTING_ROLES.includes(user?.role);
-
 function normalizeBase(value) {
   const url = new URL(value.trim());
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
