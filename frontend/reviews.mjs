@@ -118,7 +118,7 @@ export function createReviews({ el, request, getUser }) {
       try {
         const page = await request(`/restaurants/${restaurantId}/menu/${itemId}/reviews?offset=${offset}&limit=20`, { auth: false });
         if (!isCurrent()) return;
-        list.append(page.reviews.map(reviewCard));
+        list.append(...page.reviews.map(reviewCard));
         offset += page.reviews.length;
         more.textContent = 'Show more reviews';
         more.hidden = offset >= page.review_count;

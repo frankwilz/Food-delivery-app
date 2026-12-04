@@ -8,7 +8,7 @@ class Element {
     this.tag = tag; this.children = children.flat(); this.events = {}; this.value = '';
     Object.assign(this, props);
   }
-  append(...children) { this.children.push(...children.flat()); }
+  append(...children) { this.children.push(...children.map(child => child instanceof Element ? child : String(child))); }
   addEventListener(name, fn) { this.events[name] = fn; }
   setAttribute(name, value) { this[name] = value; }
   set textContent(value) { this.children = [value]; }
