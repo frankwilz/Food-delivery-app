@@ -1,4 +1,5 @@
 import { ORDER_STATUSES, canCancel, canManageOrders, nextManagerStatus, orderCalls, statusLabel } from './orders.mjs';
+import { ROLES } from './roles.mjs';
 
 // Every amount displayed here comes from the API, including cart and order totals.
 export function createShopping({ app, el, request, money, getUser, navigate, toast }) {
@@ -247,7 +248,7 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
       const actions = el('div', { class: 'order-actions' });
       if (next) actions.append(button('Mark ' + statusLabel(next).toLowerCase(),
         () => act(order, orderCalls.changeStatus(order.id, next), `Order #${order.id} is ${statusLabel(next).toLowerCase()}`)));
-      if (canCancel(order, 'manager')) actions.append(button('Cancel order',
+      if (canCancel(order, ROLES.MANAGER)) actions.append(button('Cancel order',
         () => act(order, orderCalls.cancel(order.id), `Order #${order.id} cancelled`), 'btn ghost'));
       if (!actions.children.length) actions.append(el('p', { class: 'muted' },
         order.status === 'ready' ? 'Waiting for delivery.' : 'No further kitchen steps.'));

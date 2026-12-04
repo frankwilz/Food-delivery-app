@@ -9,6 +9,7 @@ from app.api.dependencies import (
     require_manager,
     require_roles,
 )
+from app.schemas.customer import CUSTOMER, MANAGER
 from app.schemas.error import ErrorResponse
 from app.schemas.order import Order, OrderStatus, OrderStatusUpdate
 from app.services.order_service import OrderService
@@ -123,7 +124,7 @@ def change_order_status(
 )
 def cancel_order(
     order_id: ORDER_ID,
-    account: dict = Depends(require_roles("customer", "manager")),
+    account: dict = Depends(require_roles(CUSTOMER, MANAGER)),
     service: OrderService = Depends(get_order_service),
 ):
     return service.cancel(account, order_id)

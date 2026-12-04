@@ -20,6 +20,7 @@ from app.repositories.delivery_repository import DeliveryRepository
 from app.repositories.menu_item_repository import MenuItemRepository
 from app.repositories.order_repository import OrderRepository
 from app.repositories.restaurant_repository import RestaurantRepository
+from app.schemas.customer import MANAGER, ROLES
 from app.schemas.error import ErrorResponse
 from app.services.auth_service import (
     AuthService,
@@ -155,10 +156,16 @@ def require_roles(*roles: str) -> Callable[..., dict]:
 
     401 without a valid token, 403 if the account is deactivated or has another role. Use it as
     `dependencies=[Depends(require_manager)]` on a route, or as a parameter to get the account,
-    e.g. `account: dict = Depends(require_roles("manager", "driver"))`.
+    e.g. `account: dict = Depends(require_roles(MANAGER, DRIVER))`.
+
+    The roles are checked when the dependency is built (at import), so a misspelt role fails at
+    startup instead of silently refusing everyone.
     """
     if not roles:
         raise ValueError("require_roles needs at least one role")
+    unknown = [role for role in roles if role not in ROLES]
+    if unknown:
+        raise ValueError(f"Unknown role(s) {unknown}; the roles are {list(ROLES)}")
 
     def check_role(customer: dict = Depends(get_current_customer)) -> dict:
         if customer["role"] not in roles:
@@ -169,11 +176,11 @@ def require_roles(*roles: str) -> Callable[..., dict]:
 
 
 # Created once, so every manager-only route shares the same dependency
-require_manager = require_roles("manager")
+require_manager = require_roles(MANAGER)
 
 # Who may read the reports. Decided in #123: managers only, without a separate reporting role.
 # Adding a role here is all it takes to open the reports to it.
-REPORTING_ROLES = ("manager",)
+REPORTING_ROLES = (MANAGER,)
 require_reporting = require_roles(*REPORTING_ROLES)
 
 # The extra error responses of a manager-only route, for its `responses=` in /docs
