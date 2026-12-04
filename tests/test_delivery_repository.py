@@ -89,13 +89,19 @@ def test_create_ignores_a_caller_supplied_id():
     assert created["id"] == 2
 
 
-def test_get_by_id_and_by_order_id():
-    created = repo().create(new_delivery(order_id=7))
+def test_lookups_by_id_order_and_driver():
+    cancelled = repo().create(new_delivery(order_id=7, status=CANCELLED))
+    active = repo().create(new_delivery(order_id=7, status=ASSIGNED, driver_id=5))
+    other = repo().create(new_delivery(order_id=8, status=DELIVERED, driver_id=5))
 
-    assert repo().get_by_id(created["id"]) == created
-    assert repo().get_by_order_id(7) == created
+    assert repo().get_by_id(active["id"]) == active
     assert repo().get_by_id(999) is None
-    assert repo().get_by_order_id(999) is None
+    assert repo().get_for_order(7) == [cancelled, active]
+    assert repo().get_active_for_order(7) == active
+    assert repo().get_active_for_order(8) is None  # delivered is not active
+    assert repo().get_for_order(999) == [] and repo().get_active_for_order(999) is None
+    assert repo().get_by_driver(5) == [active, other]
+    assert repo().get_by_driver(6) == []
 
 
 def test_update_changes_fields_but_not_id_or_order_id():

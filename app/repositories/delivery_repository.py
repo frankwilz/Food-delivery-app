@@ -1,4 +1,5 @@
 from app.repositories.json_repository import JsonRepository
+from app.schemas.delivery import ACTIVE_DELIVERY_STATUSES
 
 
 class DeliveryRepository(JsonRepository):
@@ -14,11 +15,19 @@ class DeliveryRepository(JsonRepository):
                 return delivery
         return None
 
-    def get_by_order_id(self, order_id: int) -> dict | None:
-        for delivery in self.get_all():
-            if delivery["order_id"] == order_id:
+    def get_for_order(self, order_id: int) -> list[dict]:
+        """Every delivery of the order, oldest first. Only the last can be active: a cancelled
+        delivery can be followed by a new one."""
+        return [delivery for delivery in self.get_all() if delivery["order_id"] == order_id]
+
+    def get_active_for_order(self, order_id: int) -> dict | None:
+        for delivery in self.get_for_order(order_id):
+            if delivery["status"] in ACTIVE_DELIVERY_STATUSES:
                 return delivery
         return None
+
+    def get_by_driver(self, driver_id: int) -> list[dict]:
+        return [delivery for delivery in self.get_all() if delivery["driver_id"] == driver_id]
 
     def create(self, delivery_data: dict) -> dict:
         with self.lock:
