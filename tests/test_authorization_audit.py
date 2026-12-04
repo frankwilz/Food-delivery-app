@@ -4,13 +4,17 @@ The README's "Every route and who may call it" table is the record of which role
 route. These tests fail if the table and the API disagree:
 
 - every route in the API is in the table, and every row in the table is a real route;
-- a protected route answers 401 without a token, and 403 for a deactivated account or any role
-  the table does not list, without changing any data file;
+- a protected route answers 401 without a token, and 403 for any role the table does not list,
+  without changing any data file;
+- it also answers 403 to a deactivated account of every role it does list (a deactivated account of
+  a role it refuses anyway would not show whether deactivation is checked);
 - the roles the table does list are let through (whatever the route then answers, it is not 401/403).
 
-A new route only needs its row in the table to get all of these checks.
+A new route only needs its row in the table to get all of these checks. The roles come from `ROLES`,
+and every role needs an active demo account, so a new role is called on every route too.
 """
 
+import json
 import re
 
 import pytest
@@ -18,13 +22,16 @@ import pytest
 from app.core.config import BASE_DIR
 from app.core.security import create_access_token
 from app.main import app
+from app.schemas.customer import ROLES
 
 README = (BASE_DIR / "README.md").read_text(encoding="utf-8")
+CUSTOMERS = json.loads((BASE_DIR / "data" / "customers.json").read_text(encoding="utf-8"))
 
-ALL_ROLES = ("customer", "manager", "driver")
-# One active demo account per role in data/customers.json, plus the deactivated customer
-ACCOUNTS = {"customer": 1, "manager": 4, "driver": 5}
-DEACTIVATED_ID = 3
+# The first active demo account of each role
+ACCOUNTS = {}
+for account in CUSTOMERS:
+    if account["is_active"]:
+        ACCOUNTS.setdefault(account["role"], account["id"])
 
 
 def route_table() -> dict[tuple[str, str], str]:
@@ -45,9 +52,9 @@ def allowed_roles(who: str) -> set[str] | None:
     if who == "Anyone":
         return None
     if who == "Any signed-in account":
-        return set(ALL_ROLES)
+        return set(ROLES)
     roles = {role.strip().lower() for role in re.split(r",|\bor\b", who) if role.strip()}
-    unknown = roles - set(ALL_ROLES)
+    unknown = roles - set(ROLES)
     assert not unknown, f"unknown role(s) {unknown} in the README route table"
     return roles
 
@@ -77,9 +84,15 @@ def cases(*, refused: bool) -> list:
     return [
         pytest.param(method, path, role, id=f"{method} {path} as {role}")
         for method, path, roles in PROTECTED
-        for role in ALL_ROLES
+        for role in ROLES
         if (role not in roles) == refused
     ]
+
+
+def test_every_role_has_an_active_demo_account():
+    # Without one, the checks below would never call a route as that role, so a route that let
+    # a new role in by mistake would still pass
+    assert ACCOUNTS.keys() == set(ROLES), f"add an active demo account for {set(ROLES) - ACCOUNTS.keys()}"
 
 
 def test_the_table_lists_every_route_exactly_once():
@@ -112,11 +125,25 @@ def test_protected_routes_return_401_for_an_invalid_token(client, method, path):
     assert call(client, method, path, {"Authorization": "Bearer not-a-token"}).status_code == 401
 
 
-@pytest.mark.parametrize("method, path", [pytest.param(m, p, id=f"{m} {p}") for m, p, _ in PROTECTED])
-def test_protected_routes_return_403_for_a_deactivated_account(client, tmp_path, method, path):
+def deactivate(tmp_path, customer_id: int) -> None:
+    # The test's own copy of customers.json (see conftest), never the committed file
+    path = tmp_path / "customers.json"
+    customers = json.loads(path.read_text(encoding="utf-8"))
+    for account in customers:
+        if account["id"] == customer_id:
+            account["is_active"] = False
+    path.write_text(json.dumps(customers), encoding="utf-8")
+
+
+@pytest.mark.parametrize("method, path, role", cases(refused=False))
+def test_protected_routes_return_403_for_a_deactivated_account_of_an_allowed_role(client, tmp_path, method, path, role):
+    deactivate(tmp_path, ACCOUNTS[role])
     before = data_files(tmp_path)
 
-    assert call(client, method, path, auth(DEACTIVATED_ID)).status_code == 403
+    response = call(client, method, path, auth(ACCOUNTS[role]))
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == f"Customer {ACCOUNTS[role]} has been deactivated"
     assert data_files(tmp_path) == before
 
 
