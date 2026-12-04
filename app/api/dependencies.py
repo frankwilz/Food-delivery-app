@@ -20,6 +20,7 @@ from app.repositories.delivery_repository import DeliveryRepository
 from app.repositories.menu_item_repository import MenuItemRepository
 from app.repositories.order_repository import OrderRepository
 from app.repositories.restaurant_repository import RestaurantRepository
+from app.repositories.review_repository import ReviewRepository
 from app.schemas.customer import MANAGER, ROLES
 from app.schemas.error import ErrorResponse
 from app.services.auth_service import (
@@ -35,6 +36,7 @@ from app.services.menu_service import MenuService
 from app.services.order_service import OrderService
 from app.services.report_service import ReportService
 from app.services.restaurant_service import RestaurantService
+from app.services.review_service import ReviewService
 
 # --- Repositories: the only place a data file path is turned into a repository ---
 
@@ -117,6 +119,13 @@ def get_report_service(
     restaurants: RestaurantRepository = Depends(get_restaurant_repository),
 ) -> ReportService:
     return ReportService(orders, restaurants)
+
+
+def get_review_service(
+    orders: OrderRepository = Depends(get_order_repository),
+    menu: MenuService = Depends(get_menu_service),
+) -> ReviewService:
+    return ReviewService(ReviewRepository(config.REVIEWS_FILE), orders, menu)
 
 
 # Declares the "Bearer token" scheme in /docs, which adds the Authorize button.
