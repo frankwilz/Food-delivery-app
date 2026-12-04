@@ -1,0 +1,31 @@
+services:
+  backend:
+    image: food-delivery-backend:m3
+    platform: linux/amd64
+    pull_policy: never
+    environment:
+      DATA_DIR: /app/data
+      SECRET_KEY: m3-local-demo-signing-key-keep-stable-for-restarts
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # Docker initializes a new named volume from the image's seeded /app/data.
+      - app-data:/app/data
+    healthcheck:
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+
+  frontend:
+    image: food-delivery-frontend:m3
+    platform: linux/amd64
+    pull_policy: never
+    ports:
+      - "127.0.0.1:5500:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  app-data:
