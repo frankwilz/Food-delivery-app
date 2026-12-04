@@ -1,3 +1,5 @@
+import { ROLES, hasRole } from "./roles.mjs";
+
 // Delivery statuses and which buttons to offer (7.5). Like orders.mjs, this only decides what the page
 // shows: the API checks every move again (DELIVERY_TRANSITIONS and the role checks in
 // app/services/delivery_service.py).
@@ -16,7 +18,7 @@ export const deliveryStatusLabel = (status) => DELIVERY_STATUS_LABELS[status] ??
 const ACTIVE = Object.freeze(["pending", "assigned", "picked_up"]);
 export const isActiveDelivery = (delivery) => ACTIVE.includes(delivery?.status);
 
-export const isDriver = (user) => user?.role === "driver";
+export const isDriver = (user) => hasRole(user, ROLES.DRIVER);
 
 // The steps the assigned driver (or a manager) makes with PATCH /deliveries/{id}/status
 const DRIVER_NEXT = Object.freeze({ assigned: "picked_up", picked_up: "delivered" });
@@ -27,7 +29,7 @@ export const driverActionLabel = (status) => (status === "picked_up" ? "Mark pic
 export const canCreateDelivery = (order, delivery) => order?.status === "ready" && !isActiveDelivery(delivery);
 // ...set or change the driver until the food is picked up, and cancel until then
 export const canAssignDriver = (delivery) => delivery?.status === "pending" || delivery?.status === "assigned";
-export const canCancelDelivery = (delivery, role) => role === "manager" && canAssignDriver(delivery);
+export const canCancelDelivery = (delivery, role) => role === ROLES.MANAGER && canAssignDriver(delivery);
 
 // For the manager's order queue: each order's current delivery (its active one, or else the newest),
 // from the list GET /deliveries returns

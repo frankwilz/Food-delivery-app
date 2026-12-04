@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Path, Query, status
 
 from app.api.dependencies import MANAGER_ONLY, get_current_customer, get_delivery_service, require_manager, require_roles
+from app.schemas.customer import DRIVER, MANAGER
 from app.schemas.delivery import (
     Delivery,
     DeliveryCreate,
@@ -20,8 +21,8 @@ from app.services.delivery_service import DeliveryService
 
 router = APIRouter(tags=["deliveries"])
 
-require_driver = require_roles("driver")
-require_driver_or_manager = require_roles("manager", "driver")
+require_driver = require_roles(DRIVER)
+require_driver_or_manager = require_roles(MANAGER, DRIVER)
 
 UNAUTHORIZED = {401: {"model": ErrorResponse, "description": "The token is missing, invalid or expired"}}
 SIGNED_IN = {

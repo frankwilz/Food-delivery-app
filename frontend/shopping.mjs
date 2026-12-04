@@ -1,4 +1,5 @@
 import { ORDER_STATUSES, canCancel, canManageOrders, nextManagerStatus, orderCalls, statusLabel } from './orders.mjs';
+import { ROLES } from './roles.mjs';
 import {
   canAssignDriver, canCancelDelivery, canCreateDelivery, deliveriesByOrder, deliveryCalls, deliveryProgress,
   deliveryStatusLabel, driverActionLabel, isDriver, nextDriverStatus,
@@ -294,7 +295,7 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
           if (!select.value) { status.className = 'form-msg error'; status.textContent = 'Choose a driver first.'; return; }
           act(order, deliveryCalls.assignDriver(delivery.id, select.value), `Driver assigned to delivery #${delivery.id}`);
         }));
-        if (canCancelDelivery(delivery, 'manager')) block.append(button('Cancel delivery',
+        if (canCancelDelivery(delivery, ROLES.MANAGER)) block.append(button('Cancel delivery',
           () => act(order, deliveryCalls.changeStatus(delivery.id, 'cancelled'), `Delivery #${delivery.id} cancelled`), 'btn ghost'));
       }
       return block;
@@ -305,7 +306,7 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
       const actions = el('div', { class: 'order-actions' });
       if (next) actions.append(button('Mark ' + statusLabel(next).toLowerCase(),
         () => act(order, orderCalls.changeStatus(order.id, next), `Order #${order.id} is ${statusLabel(next).toLowerCase()}`)));
-      if (canCancel(order, 'manager')) actions.append(button('Cancel order',
+      if (canCancel(order, ROLES.MANAGER)) actions.append(button('Cancel order',
         () => act(order, orderCalls.cancel(order.id), `Order #${order.id} cancelled`), 'btn ghost'));
       if (!actions.children.length) actions.append(el('p', { class: 'muted' },
         order.status === 'ready' ? 'Waiting for delivery.' : 'No further kitchen steps.'));
