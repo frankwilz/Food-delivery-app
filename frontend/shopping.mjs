@@ -2,6 +2,7 @@ import {
   ORDER_STATUSES, canCancel, canManageOrders, canReorder, nextManagerStatus, orderCalls, reorderSummary, statusLabel,
 } from './orders.mjs';
 import { ROLES } from './roles.mjs';
+import { createReviews } from './reviews.mjs';
 import {
   canAssignDriver, canCancelDelivery, canCreateDelivery, deliveriesByOrder, deliveryCalls, deliveryProgress,
   deliveryStatusLabel, driverActionLabel, isDriver, nextDriverStatus,
@@ -12,6 +13,7 @@ const DELIVERY_STAGE = Object.freeze(['ready', 'out_for_delivery', 'delivered'])
 
 // Every amount displayed here comes from the API, including cart and order totals.
 export function createShopping({ app, el, request, money, getUser, navigate, toast }) {
+  const reviews = createReviews({ el, request, getUser });
   const button = (text, action, className = 'btn') => {
     const node = el('button', { type: 'button', class: className }, text);
     node.addEventListener('click', action);
@@ -216,6 +218,8 @@ export function createShopping({ app, el, request, money, getUser, navigate, toa
         el('p', {}, 'Placed: ' + new Date(order.created_at).toLocaleString()),
         el('p', {}, 'Delivery address: ' + order.delivery_address), orderLines(order), totals(order));
       if (DELIVERY_STAGE.includes(order.status)) holder.append(deliverySection(order));
+      const foodReviews = reviews.orderSection(order, current);
+      if (foodReviews) holder.append(foodReviews);
       const actions = el('div', { class: 'order-actions' });
       // Offered only when the API would allow it; the API still checks the order's current status
       if (canCancel(order, getUser()?.role)) {

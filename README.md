@@ -521,6 +521,10 @@ A protected route answers `401` without a valid token, and `403` for a deactivat
 | `GET` | `/reports/revenue-by-restaurant` | Manager | Reporting role (`REPORTING_ROLES`). |
 | `GET` | `/reports/top-items` | Manager | Reporting role (`REPORTING_ROLES`). |
 | `GET` | `/reports/orders-by-status` | Manager | Reporting role (`REPORTING_ROLES`). |
+| `GET` | `/restaurants/{restaurant_id}/ratings` | Anyone | Food rating summaries for the active menu. |
+| `GET` | `/restaurants/{restaurant_id}/menu/{item_id}/reviews` | Anyone | Paginated food reviews; no customer or order identifiers. |
+| `GET` | `/orders/{order_id}/reviews` | Customer | Only the customer's own order (otherwise `404`). |
+| `POST` | `/orders/{order_id}/reviews` | Customer | Own delivered order and purchased item only; duplicate `409`. |
 
 ### Roles
 
@@ -533,6 +537,29 @@ Every account has exactly one role, stored in `data/customers.json`. The role na
 | `driver` | Sign in and use the signed-in endpoints for its own account; list its deliveries (`GET /deliveries/mine`), read them, and mark them picked up and delivered (`PATCH /deliveries/{delivery_id}/status`). Another driver's delivery is `404`. Refused (`403`) on manager-only endpoints, when cancelling an order and when cancelling a delivery. | `eli.nguyen@example.com` |
 
 **Decision (#123): reports are manager-only.** Reporting gets no separate role: the manager already runs restaurants and menus, and another role would add an account and more permission cases without anything in M3 needing it. The decision lives in one place, `REPORTING_ROLES = (MANAGER,)` in `app/api/dependencies.py`, so a reporting role can be added later by adding it there.
+
+## Food ratings and reviews
+
+Customers can review food after their own order is delivered. A rating is an integer from 1 to 5;
+an optional comment is limited to 1000 characters. The server verifies the signed-in customer,
+order ownership, delivered status and purchased item. There is one review per order/menu item,
+regardless of quantity; a later purchase may receive another review. Duplicate submissions return
+`409`, including concurrent requests. Reviews cannot currently be edited or deleted.
+
+`GET /restaurants/{restaurant_id}/ratings` returns all active menu item summaries in one request.
+`GET /restaurants/{restaurant_id}/menu/{item_id}/reviews?offset=0&limit=20` returns newest reviews
+(maximum page size 50). The average always covers every review, rounded to two decimals, and is
+`null` when there are no reviews. Public responses omit account IDs, names, emails, addresses and
+order IDs; customers should avoid writing personal information in their comments. Food reviews
+are separate from the restaurant's imported rating.
+
+Reviews are saved atomically in `data/reviews.json` (or `DATA_DIR/reviews.json`). The file is optional
+for older installations: public reads treat a missing file as empty without writing it, and the
+first successful review creates it. No volume reset is needed. Back up this file with the other
+data files. Corrupt existing files return a storage error rather than being overwritten.
+Transactions protect purchase verification and duplicate checks in a single server process;
+multiple workers or hosts require database transactions and a unique `(order_id, menu_item_id)`
+constraint. Comments are plain text; moderation, review editing and abuse reporting are future work.
 
 ## Business Rules
 
