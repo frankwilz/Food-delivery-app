@@ -699,6 +699,7 @@ def test_cart_mixing_restaurants_cannot_be_checked_out(client, tmp_path, restaur
     before = data_files(tmp_path)
     assert set(before) == {
         "customers.json", "restaurants.json", "menu_items.json", "carts.json", "orders.json", "deliveries.json",
+        "notifications.json",
     }
 
     response = client.post("/checkout", headers=ANA)

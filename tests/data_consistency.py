@@ -6,6 +6,7 @@ from app.schemas.cart import MAX_QUANTITY, Cart
 from app.schemas.customer import Customer
 from app.schemas.delivery import ACTIVE_DELIVERY_STATUSES, CANCELLED, PENDING, Delivery
 from app.schemas.menu_item import MenuItem
+from app.schemas.notification import Notification
 from app.schemas.order import Order
 from app.schemas.restaurant import Restaurant
 
@@ -27,6 +28,14 @@ def load_and_check(data_dir: Path) -> dict[str, dict[int, dict]]:
         for record in records:
             schema.model_validate(record)
         data[name] = {record["id"]: record for record in records}
+
+    # Optional, like in the app: a data folder from before notifications existed has none
+    notifications_file = data_dir / "notifications.json"
+    notifications = json.loads(notifications_file.read_text(encoding="utf-8")) if notifications_file.exists() else []
+    assert len({record["id"] for record in notifications}) == len(notifications), "notifications: repeated id"
+    for record in notifications:
+        Notification.model_validate(record)
+    data["notifications"] = {record["id"]: record for record in notifications}
 
     for item in data["menu_items"].values():
         assert item["restaurant_id"] in data["restaurants"]
@@ -83,5 +92,14 @@ def load_and_check(data_dir: Path) -> dict[str, dict[int, dict]]:
         if status in ACTIVE_DELIVERY_STATUSES:
             active_orders.append(delivery["order_id"])
     assert len(active_orders) == len(set(active_orders)), "an order has two active deliveries"
+
+    for notification in data["notifications"].values():
+        label = f"notification {notification['id']}"
+        assert notification["recipient_id"] in data["customers"], f"{label}: no such account"
+        assert notification["order_id"] in data["orders"], f"{label}: no such order"
+        if notification["delivery_id"] is not None:
+            delivery = data["deliveries"].get(notification["delivery_id"])
+            assert delivery is not None, f"{label}: no such delivery"
+            assert delivery["order_id"] == notification["order_id"], f"{label}: delivery is for another order"
 
     return data

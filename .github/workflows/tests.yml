@@ -47,4 +47,4 @@ jobs:
           git diff --exit-code -- data/
           changes="$(git status --porcelain -- data/)"
           if [ -n "$changes" ]; then echo "Tests changed data/:"; echo "$changes"; exit 1; fi
-          for name in restaurants menu_items customers carts orders deliveries; do test -f "data/$name.json"; done
+          for name in restaurants menu_items customers carts orders deliveries notifications; do test -f "data/$name.json"; done

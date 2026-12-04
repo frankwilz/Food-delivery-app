@@ -20,6 +20,7 @@ DATA_FILES = {
     "CARTS_FILE": "carts.json",
     "ORDERS_FILE": "orders.json",
     "DELIVERIES_FILE": "deliveries.json",
+    "NOTIFICATIONS_FILE": "notifications.json",
 }
 
 
