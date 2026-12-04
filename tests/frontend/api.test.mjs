@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, SessionChangedError, canViewReports, createApiClient } from "../../frontend/api.mjs";
+import { ApiError, SessionChangedError, createApiClient } from "../../frontend/api.mjs";
 
 const API = "http://127.0.0.1:8000";
 const TOKEN_KEY = `food-delivery:token:${API}`;
@@ -295,12 +295,4 @@ test("a report still loading when the user signs out is discarded", async () => 
   h.client.logout();
   pending.resolve(response([{ restaurant_id: 1, restaurant_name: "Boston Pizza", delivered_orders: 1, revenue: "1.00" }]));
   await assert.rejects(report, SessionChangedError);
-});
-
-test("only managers can view reports", () => {
-  assert.equal(canViewReports(manager), true);
-  assert.equal(canViewReports(profile), false); // customer
-  assert.equal(canViewReports({ ...profile, role: "driver" }), false);
-  assert.equal(canViewReports(null), false);
-  assert.equal(canViewReports(undefined), false);
 });

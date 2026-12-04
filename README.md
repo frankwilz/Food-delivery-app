@@ -70,7 +70,7 @@ The API is available at `http://127.0.0.1:8000`. The committed starter catalog h
 
 ## Run the Frontend
 
-The frontend is a single page that calls the REST API with `fetch`. `index.js` handles browsing/navigation, `api.mjs` handles HTTP/session state, `account.mjs` renders account forms, and `shopping.mjs` renders ordering views and the manager order queue, and `orders.mjs` holds the order status labels and the order-management API calls. It has no build step or third-party JavaScript dependencies.
+The frontend is a single page that calls the REST API with `fetch`. `index.js` handles browsing/navigation, `api.mjs` handles HTTP/session state, `account.mjs` renders account forms, and `shopping.mjs` renders ordering views and the manager order queue, `orders.mjs` holds the order status labels and the order-management API calls, and `roles.mjs` holds the role names and role checks. It has no build step or third-party JavaScript dependencies.
 
 ### Launch the updated website in VS Code
 
@@ -458,7 +458,7 @@ A protected route answers `401` without a valid token, and `403` for a deactivat
 
 ### Roles
 
-Every account has exactly one role, stored in `data/customers.json`. `POST /customers` always creates a `customer`; managers and drivers exist only as seeded accounts, and no endpoint can change a role.
+Every account has exactly one role, stored in `data/customers.json`. The role names are written once, as `CUSTOMER`, `MANAGER` and `DRIVER` in `app/schemas/customer.py` (mirrored for the browser in `frontend/roles.mjs`); all other code uses those names. `POST /customers` always creates a `customer`; managers and drivers exist only as seeded accounts, and no endpoint can change a role.
 
 | Role | What it can do | Demo account |
 | --- | --- | --- |
@@ -671,6 +671,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_customers.py` | Customer registration, duplicate emails (case-insensitive), validation, password hashing, the repository and service, and committed data integrity. |
 | `tests/test_auth.py` | Login (valid, wrong password, unknown email, invalid body), tokens (expired, tampered, forged, malformed), `get_current_customer` (missing, invalid and expired tokens), and the `SECRET_KEY` setting. |
 | `tests/test_customer_update.py`, `tests/test_deactivation.py` | Profile changes, immutable/invalid fields, deactivation and invalidation of existing sessions. |
+| `tests/test_roles.py` | Role-constants refactor (9.8): role names defined once and mirrored in `frontend/roles.mjs`, no role string written anywhere else in `app/` or `frontend/`, and `require_roles` rejecting unknown roles. |
 | `tests/test_authorization.py` | Customer/manager/driver permissions, `require_roles` with one or several roles, 401/403 contracts, and ownership isolation. |
 | `tests/test_authorization_audit.py` | Authorization audit (8.6): the README route table lists every API route exactly once, and for every row the real responses match it: `401` without a token or with an invalid one, `403` for a deactivated account and for roles not listed (no data file changes), allowed roles let through, public routes need no token, and `401`/`403` documented in OpenAPI. |
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
@@ -683,8 +684,9 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_demo_scenarios.py`, `tests/test_regressions.py` | Full subsystem/demo scenarios and reproductions of the checkout/cart race fixed in PR #95; restored through the 5.8 PR. |
 | `tests/test_workflow.py` | Five-file data consistency, the seeded checkout demo, and a new customer's registration → login → browsing → cart → checkout → order retrieval. |
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
-| `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, a report discarded after sign-out, and `canViewReports` for each role. |
+| `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, and a report discarded after sign-out. |
 | `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. 6.5: status pills in order history and detail; the Cancel button only while `placed`, posting to `/orders/{id}/cancel` and rendering the returned order; a refused cancel shows the API message and reloads the order, dropping the button once it moved on; the order queue is managers-only with no request otherwise, offers only the allowed moves per status, sends `PATCH /orders/{id}/status` or the cancel call and reloads, filters by status, and shows a `409`. |
+| `tests/frontend/roles.test.mjs` | 9.8: the role names match the API's, `hasRole` with several roles and when signed out, `isManager`, and `canViewReports` for each role. |
 | `tests/frontend/orders.test.mjs` | 6.5: status labels in lifecycle order, the next manager step for each status, which roles and statuses get a Cancel button, `canManageOrders` per role, and the paths, methods and bodies of the three order-management calls. |
 
 **Isolated test data:** `tests/conftest.py` copies all six JSON files into a fresh temporary folder before **every** test and sets their paths in `app.core.config`. Feature tests start with empty carts, orders and deliveries; the seeded workflow test explicitly restores the representative history in its temporary directory. Tests can create and update freely without changing the committed data or affecting each other. Restart tests use separate copies through `DATA_DIR`.
@@ -755,6 +757,7 @@ Food-delivery-app/
 │   ├── account.mjs                 # registration, sign-in and account forms
 │   ├── shopping.mjs                # menu/cart actions, checkout, order views and the order queue
 │   ├── orders.mjs                  # order status labels, which buttons to offer, order-management calls
+│   ├── roles.mjs                   # role names (mirroring app/schemas/customer.py) and role checks
 │   ├── shopping.css
 │   └── styles.css                  # page styles
 ├── scrum/
