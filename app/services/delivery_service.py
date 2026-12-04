@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
@@ -5,12 +6,13 @@ from app.repositories.customer_repository import CustomerRepository
 from app.repositories.delivery_repository import DeliveryRepository
 from app.repositories.json_repository import transaction
 from app.repositories.order_repository import OrderRepository
+from app.schemas.customer import DRIVER, MANAGER
 from app.schemas.delivery import ASSIGNED, CANCELLED, DELIVERED, PENDING, PICKED_UP
 from app.schemas.order import DELIVERED as ORDER_DELIVERED
 from app.schemas.order import OUT_FOR_DELIVERY, READY
-from app.services.order_service import MANAGER_ROLE, OrderNotFoundError, check_transition
+from app.services.order_service import OrderNotFoundError, check_transition
 
-DRIVER_ROLE = "driver"
+logger = logging.getLogger(__name__)
 
 # The one table of allowed delivery status changes, like ORDER_TRANSITIONS for orders. Each status
 # maps to the statuses it may move to next. Assigning a driver moves pending → assigned; changing the
@@ -68,7 +70,7 @@ class DriverNotFoundError(NotFoundError):
 
 class NotAnActiveDriverError(ConflictError):
     def __init__(self, account: dict):
-        reason = "is deactivated" if not account["is_active"] else f"is a {account['role']}, not a {DRIVER_ROLE}"
+        reason = "is deactivated" if not account["is_active"] else f"is a {account['role']}, not a {DRIVER}"
         super().__init__(f"Account {account['id']} cannot be assigned: it {reason}")
 
 
@@ -104,6 +106,19 @@ def check_delivery_transition(current: str, new: str) -> None:
         raise InvalidDeliveryTransitionError(current, new)
 
 
+def check_incomplete_move(delivery: dict, order: dict, requested: str | None = None) -> None:
+    """Only the original move may finish an order-first save interrupted before its delivery save."""
+    recovery = {
+        (ASSIGNED, OUT_FOR_DELIVERY): PICKED_UP,
+        (PICKED_UP, ORDER_DELIVERED): DELIVERED,
+    }.get((delivery["status"], order["status"]))
+    if recovery is not None and requested != recovery:
+        raise ConflictError(
+            f"Delivery {delivery['id']} has an incomplete '{recovery}' update. "
+            f"Retry that status update before cancelling or changing its driver."
+        )
+
+
 class DeliveryService:
     """Creating deliveries and assigning drivers (7.2), and moving them on to delivered (7.3).
 
@@ -112,11 +127,9 @@ class DeliveryService:
 
     Keeping the order in step (7.3): picking up a delivery sets its order to `out_for_delivery`, and
     completing it sets the order to `delivered`. Both files change, so `update_status` validates both
-    moves first, then saves the **order first and the delivery second**. If the delivery save fails,
-    the order is one step ahead and the delivery still shows its old status; repeating the same call
-    finds the order already where this move puts it, skips that write and saves only the delivery.
-    The other order (delivery first) would leave a delivery marked done whose order never moved, and
-    a retry would then be refused because the delivery has already moved.
+    moves first, then saves the order first and delivery second. A delivery save error restores the
+    original orders under both locks. A crash (or a failed rollback) can still leave the order ahead:
+    only retrying that original move is then allowed; cancelling/reassigning cannot strand it.
     """
 
     def __init__(
@@ -141,7 +154,7 @@ class DeliveryService:
         account = self.customer_repository.get_by_id(driver_id)
         if account is None:
             raise DriverNotFoundError(driver_id)
-        if account["role"] != DRIVER_ROLE or not account["is_active"]:
+        if account["role"] != DRIVER or not account["is_active"]:
             raise NotAnActiveDriverError(account)
         return account
 
@@ -176,10 +189,14 @@ class DeliveryService:
     def assign_driver(self, delivery_id: int, driver_id: int) -> dict:
         """Set the driver of a `pending` delivery (it becomes `assigned`), or change the driver of an
         `assigned` one. Once the food is picked up the driver can no longer change (409)."""
-        with transaction(self.delivery_repository):
+        with transaction(self.delivery_repository, self.order_repository):
             delivery = self.get(delivery_id)
             if delivery["status"] not in DRIVER_CHANGEABLE_STATUSES:
                 raise DriverCannotChangeError(delivery)
+            order = self.order_repository.get_by_id(delivery["order_id"])
+            if order is None:
+                raise OrderNotFoundError(delivery["order_id"])
+            check_incomplete_move(delivery, order)
             self.get_driver(driver_id)
             if delivery["status"] == PENDING:
                 check_delivery_transition(PENDING, ASSIGNED)
@@ -192,9 +209,9 @@ class DeliveryService:
         only the deliveries of their own orders. Anything else is reported as not found (404), so the
         response does not reveal which delivery ids exist."""
         delivery = self.get(delivery_id)
-        if account["role"] == MANAGER_ROLE:
+        if account["role"] == MANAGER:
             return delivery
-        if account["role"] == DRIVER_ROLE:
+        if account["role"] == DRIVER:
             if delivery["driver_id"] != account["id"]:
                 raise DeliveryNotFoundError(delivery_id)
             return delivery
@@ -211,11 +228,11 @@ class DeliveryService:
         (the order stays `ready`, so a new delivery can be created). 404 for a delivery the account may
         not see, 403 for a customer or a driver cancelling, 409 for a move either table refuses.
         """
-        if account["role"] not in (MANAGER_ROLE, DRIVER_ROLE):
+        if account["role"] not in (MANAGER, DRIVER):
             raise DeliveryStatusRoleError(new_status)
         with transaction(self.delivery_repository, self.order_repository):
             delivery = self.get_for_account(account, delivery_id)
-            if new_status == CANCELLED and account["role"] != MANAGER_ROLE:
+            if new_status == CANCELLED and account["role"] != MANAGER:
                 raise DeliveryStatusRoleError(new_status)
             check_delivery_transition(delivery["status"], new_status)
             if new_status in NEEDS_DRIVER and delivery["driver_id"] is None:
@@ -224,6 +241,7 @@ class DeliveryService:
             order = self.order_repository.get_by_id(delivery["order_id"])
             if order is None:
                 raise OrderNotFoundError(delivery["order_id"])
+            check_incomplete_move(delivery, order, new_status)
             order_status = ORDER_STATUS_FOR_DELIVERY.get(new_status)
             # Already there only if an earlier call saved the order but not the delivery: finish that job
             move_order = order_status is not None and order["status"] != order_status
@@ -231,10 +249,20 @@ class DeliveryService:
                 check_transition(order["status"], order_status)
 
             # Everything is valid: order first, then delivery (see the class docstring)
-            timestamp = now()
+            timestamp = (order.get("updated_at") or now()) if order_status and not move_order else now()
+            orders_before = self.order_repository.get_all() if move_order else None
             if move_order:
                 self.order_repository.update_status(order["id"], order_status, timestamp)
-            return self.delivery_repository.update(delivery_id, {"status": new_status, "updated_at": timestamp})
+            try:
+                return self.delivery_repository.update(delivery_id, {"status": new_status, "updated_at": timestamp})
+            except OSError:
+                if orders_before is not None:
+                    try:
+                        self.order_repository.save(orders_before)
+                    except OSError:
+                        # Keep the original error. The incomplete-move guard permits only recovery.
+                        logger.exception("Could not roll back order %s after a delivery save error", order["id"])
+                raise
 
     def complete(self, account: dict, delivery_id: int) -> dict:
         """Mark a picked-up delivery `delivered`, which also sets its order to `delivered`."""
