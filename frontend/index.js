@@ -4,6 +4,7 @@ import { createAccountViews } from "./account.mjs";
 import { createShopping } from "./shopping.mjs";
 import { canManageOrders, statusLabel } from "./orders.mjs";
 import { isDriver } from "./deliveries.mjs";
+import { createReviews } from "./reviews.mjs";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -207,6 +208,7 @@ async function showDetail(id, viewVersion) {
     if (items.some((item) => /^Demo menu:/i.test(String(item.description || "").trim()))) {
       menuHolder.append(el("p", { class: "demo-note" }, el("span", { class: "demo-pill" }, "Demo menu"), "Sample dishes and prices for this project."));
     }
+    const foodRatings = reviewViews.menuRatings(r.id, items, () => viewVersion === routeVersion);
     const groups = {};
     items.forEach((m) => { (groups[m.category || ""] = groups[m.category || ""] || []).push(m); });
     Object.entries(groups).forEach(([cat, group]) => {
@@ -217,7 +219,7 @@ async function showDetail(id, viewVersion) {
             el("p", { class: "mname" }, m.name, m.is_available ? "" : el("span", { class: "tag" }, "Unavailable")),
             menuDescription(m) ? el("p", { class: "mdesc" }, menuDescription(m)) : ""),
           el("div", { class: "menu-photo" }, foodPhoto(m.name, m.category, r.cuisine)),
-          el("div", { class: "mprice" }, money(m.price)), shopping.menuActions(m, r.is_open)))));
+          el("div", { class: "mprice" }, money(m.price)), shopping.menuActions(m, r.is_open), foodRatings.get(m.id)))));
     });
   } catch (err) {
     if (viewVersion !== routeVersion || err.code === "SESSION_CHANGED") return;
@@ -287,6 +289,7 @@ async function showReports(viewVersion) {
 
 // ---------- Routing ----------
 const accountViews = createAccountViews({ app, el, client, onSignedIn: () => { location.hash = "#/"; } });
+const reviewViews = createReviews({ el, request, getUser: () => client.snapshot().user });
 const shopping = createShopping({ app, el, request, money, getUser: () => client.snapshot().user,
   navigate: hash => { location.hash = hash; }, toast });
 function route() {
