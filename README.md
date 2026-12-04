@@ -515,6 +515,18 @@ A protected route answers `401` without a valid token, and `403` for a deactivat
 | `GET` | `/orders/{order_id}/reviews` | Customer | Only the customer's own order (otherwise `404`). |
 | `POST` | `/orders/{order_id}/reviews` | Customer | Own delivered order and purchased item only; duplicate `409`. |
 
+### Roles
+
+Every account has exactly one role, stored in `data/customers.json`. The role names are written once, as `CUSTOMER`, `MANAGER` and `DRIVER` in `app/schemas/customer.py` (mirrored for the browser in `frontend/roles.mjs`); all other code uses those names. `POST /customers` always creates a `customer`; managers and drivers exist only as seeded accounts, and no endpoint can change a role.
+
+| Role | What it can do | Demo account |
+| --- | --- | --- |
+| `customer` | Browse restaurants and menus; manage its own profile and cart; check out; read its own orders and their deliveries, and cancel its own order while it is `placed`. | `ana.souza@example.com` |
+| `manager` | Everything a signed-in account can do, plus: create and update restaurants and menu items; read every order (`GET /orders/all`), move orders to `preparing` and `ready`, and cancel them while `placed` or `preparing`; create deliveries, assign drivers, read every delivery and cancel a delivery; read the reports. | `dev.patel@example.com` |
+| `driver` | Sign in and use the signed-in endpoints for its own account; list its deliveries (`GET /deliveries/mine`), read them, and mark them picked up and delivered (`PATCH /deliveries/{delivery_id}/status`). Another driver's delivery is `404`. Refused (`403`) on manager-only endpoints, when cancelling an order and when cancelling a delivery. | `eli.nguyen@example.com` |
+
+**Decision (#123): reports are manager-only.** Reporting gets no separate role: the manager already runs restaurants and menus, and another role would add an account and more permission cases without anything in M3 needing it. The decision lives in one place, `REPORTING_ROLES = (MANAGER,)` in `app/api/dependencies.py`, so a reporting role can be added later by adding it there.
+
 ## Food ratings and reviews
 
 Customers can review food after their own order is delivered. A rating is an integer from 1 to 5;
@@ -537,18 +549,6 @@ data files. Corrupt existing files return a storage error rather than being over
 Transactions protect purchase verification and duplicate checks in a single server process;
 multiple workers or hosts require database transactions and a unique `(order_id, menu_item_id)`
 constraint. Comments are plain text; moderation, review editing and abuse reporting are future work.
-
-### Roles
-
-Every account has exactly one role, stored in `data/customers.json`. The role names are written once, as `CUSTOMER`, `MANAGER` and `DRIVER` in `app/schemas/customer.py` (mirrored for the browser in `frontend/roles.mjs`); all other code uses those names. `POST /customers` always creates a `customer`; managers and drivers exist only as seeded accounts, and no endpoint can change a role.
-
-| Role | What it can do | Demo account |
-| --- | --- | --- |
-| `customer` | Browse restaurants and menus; manage its own profile and cart; check out; read its own orders and their deliveries, and cancel its own order while it is `placed`. | `ana.souza@example.com` |
-| `manager` | Everything a signed-in account can do, plus: create and update restaurants and menu items; read every order (`GET /orders/all`), move orders to `preparing` and `ready`, and cancel them while `placed` or `preparing`; create deliveries, assign drivers, read every delivery and cancel a delivery; read the reports. | `dev.patel@example.com` |
-| `driver` | Sign in and use the signed-in endpoints for its own account; list its deliveries (`GET /deliveries/mine`), read them, and mark them picked up and delivered (`PATCH /deliveries/{delivery_id}/status`). Another driver's delivery is `404`. Refused (`403`) on manager-only endpoints, when cancelling an order and when cancelling a delivery. | `eli.nguyen@example.com` |
-
-**Decision (#123): reports are manager-only.** Reporting gets no separate role: the manager already runs restaurants and menus, and another role would add an account and more permission cases without anything in M3 needing it. The decision lives in one place, `REPORTING_ROLES = (MANAGER,)` in `app/api/dependencies.py`, so a reporting role can be added later by adding it there.
 
 ## Business Rules
 
