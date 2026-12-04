@@ -2,6 +2,7 @@ import { canViewReports, createApiClient } from "./api.mjs";
 import { createAccountViews } from "./account.mjs";
 import { createShopping } from "./shopping.mjs";
 import { canManageOrders, statusLabel } from "./orders.mjs";
+import { isDriver } from "./deliveries.mjs";
 
 const $ = (id) => document.getElementById(id);
 const app = $("app");
@@ -306,6 +307,7 @@ function route() {
   else if (location.hash === "#/orders") shopping.showOrders();
   else if (location.hash === "#/reports") showReports(viewVersion);
   else if (location.hash === "#/order-queue") shopping.showOrderQueue();
+  else if (location.hash === "#/deliveries") shopping.showMyDeliveries();
   else if (order) shopping.showOrder(order[1]);
   else if (m) showDetail(m[1], viewVersion);
   else showHome(viewVersion);
@@ -440,6 +442,7 @@ client.subscribe(({ user, loading, error }) => {
       toast("Signed out");
     });
     nav.append(canManageOrders(user) ? el("a", { class: "account-link", href: "#/order-queue" }, "Order queue") : "",
+      isDriver(user) ? el("a", { class: "account-link", href: "#/deliveries" }, "My deliveries") : "",
       canViewReports(user) ? el("a", { class: "account-link", href: "#/reports" }, "Reports") : "",
       el("a", { class: "account-link", href: "#/cart" }, "Cart"),
       el("a", { class: "account-link", href: "#/orders" }, "My orders"),
@@ -454,7 +457,7 @@ client.subscribe(({ user, loading, error }) => {
   previousUserId = user?.id ?? null;
   previousLoading = loading;
   // Views that depend on who is signed in are redrawn on login, logout and restore (reports re-check the role)
-  const sessionView = /^(#\/(account|cart|orders|order-queue|reports)(\/|$)|#\/restaurant\/)/.test(location.hash);
+  const sessionView = /^(#\/(account|cart|orders|order-queue|deliveries|reports)(\/|$)|#\/restaurant\/)/.test(location.hash);
   if (started && sessionView && (identityChanged || restored)) route();
 });
 

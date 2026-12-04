@@ -217,7 +217,8 @@ test('the order queue is only for managers and makes no request otherwise', asyn
 test('the order queue offers only the moves the API allows for each status', async () => {
   const orders = ['placed', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled']
     .map((status, index) => ({ ...placedOrder, id: index + 1, status }));
-  const screen = setup(() => orders);
+  // No deliveries or drivers yet (7.5 loads them because some orders have left the kitchen)
+  const screen = setup(path => path === '/orders/all' ? orders : []);
   screen.setUser(manager);
   location.hash = '#/order-queue';
   await screen.shopping.showOrderQueue();
@@ -226,7 +227,8 @@ test('the order queue offers only the moves the API allows for each status', asy
     .querySelectorAll('button').map(node => node.textContent);
   assert.deepEqual(buttonsFor(1), ['Mark preparing', 'Cancel order']);
   assert.deepEqual(buttonsFor(2), ['Mark ready', 'Cancel order']);
-  for (const id of [3, 4, 5, 6]) assert.deepEqual(buttonsFor(id), []);
+  assert.deepEqual(buttonsFor(3), ['Create delivery']); // ready: the kitchen is done, the delivery comes next (7.5)
+  for (const id of [4, 5, 6]) assert.deepEqual(buttonsFor(id), []);
 });
 
 test('a manager action sends the right request, then reloads the queue', async () => {
@@ -265,4 +267,154 @@ test('the status filter requests that status, and a 409 is shown instead of fail
   assert.equal(screen.calls.at(-1).path, '/orders/all?status=delivered');
   assert.equal(screen.findButton('Delivered')['aria-pressed'], 'true');
   assert.match(screen.app.textContent, /No delivered orders/);
+});
+
+// ---------- 7.5: driver view, manager delivery controls, customer delivery progress ----------
+const driver = { id: 5, role: 'driver' };
+const readyOrder = { ...placedOrder, id: 8, status: 'ready' };
+const elisDelivery = { id: 5, order_id: 8, driver_id: 5, status: 'assigned', restaurant_id: 2,
+  delivery_address: '12 Pine Road', created_at: '2026-12-01T18:30:00Z', updated_at: '2026-12-01T18:40:00Z' };
+const deliveryPillOf = node => node.querySelectorAll('span').find(span => span.class?.startsWith('delivery-pill'));
+
+test('the driver page is only for drivers and makes no request otherwise', async () => {
+  for (const account of [null, customer, manager]) {
+    const screen = setup(() => { throw new Error('No request expected'); });
+    screen.setUser(account);
+    location.hash = '#/deliveries';
+    await screen.shopping.showMyDeliveries();
+    assert.match(screen.app.textContent, /only available to drivers/);
+    assert.equal(screen.calls.length, 0);
+  }
+});
+
+test('a driver sees their deliveries with the address and advances them step by step', async () => {
+  let status = 'assigned';
+  const screen = setup((path, options) => {
+    if (options?.method === 'PATCH') { status = JSON.parse(options.body).status; return { ...elisDelivery, status }; }
+    return [{ ...elisDelivery, status }];
+  });
+  screen.setUser(driver);
+  location.hash = '#/deliveries';
+  await screen.shopping.showMyDeliveries();
+  assert.equal(screen.calls[0].path, '/deliveries/mine');
+  assert.match(screen.app.textContent, /12 Pine Road/);
+  assert.match(screen.app.textContent, /Order #8/);
+  assert.equal(deliveryPillOf(screen.app).textContent, 'Driver assigned');
+
+  await screen.findButton('Mark picked up').fire('click'); await flush();
+  assert.equal(screen.calls[1].path, '/deliveries/5/status');
+  assert.deepEqual(JSON.parse(screen.calls[1].options.body), { status: 'picked_up' });
+  assert.equal(screen.calls[2].path, '/deliveries/mine');
+  assert.equal(deliveryPillOf(screen.app).textContent, 'Picked up');
+
+  await screen.findButton('Mark delivered').fire('click'); await flush();
+  assert.deepEqual(JSON.parse(screen.calls[3].options.body), { status: 'delivered' });
+  assert.equal(deliveryPillOf(screen.app).textContent, 'Delivered');
+  assert.equal(screen.app.querySelectorAll('button').length, 0);
+});
+
+test('a refused driver step shows the API message and lets them try again', async () => {
+  const screen = setup((path, options) => {
+    if (options?.method === 'PATCH') throw new Error("A delivery cannot move from 'assigned' to 'delivered'");
+    return [elisDelivery];
+  });
+  screen.setUser(driver);
+  location.hash = '#/deliveries';
+  await screen.shopping.showMyDeliveries();
+  await screen.findButton('Mark picked up').fire('click'); await flush();
+  assert.match(screen.app.textContent, /cannot move from 'assigned' to 'delivered'/);
+  assert.equal(screen.findButton('Mark picked up').disabled, false);
+});
+
+test('a manager creates a delivery for a ready order with the chosen driver', async () => {
+  let deliveries = [];
+  const screen = setup((path, options) => {
+    if (options?.method === 'POST') { deliveries = [{ ...elisDelivery, driver_id: 5 }]; return deliveries[0]; }
+    if (path === '/deliveries') return deliveries;
+    if (path === '/drivers') return [{ id: 5, name: 'Eli Nguyen' }];
+    return [readyOrder];
+  });
+  screen.setUser(manager);
+  location.hash = '#/order-queue';
+  await screen.shopping.showOrderQueue();
+  assert.deepEqual(screen.calls.map(call => call.path), ['/orders/all', '/deliveries', '/drivers']);
+  const select = screen.app.querySelectorAll('select')[0];
+  assert.deepEqual(select.children.map(option => option.value), ['', '5']);
+  select.value = '5';
+  await screen.findButton('Create delivery').fire('click'); await flush();
+  assert.equal(screen.calls[3].path, '/orders/8/delivery');
+  assert.deepEqual(JSON.parse(screen.calls[3].options.body), { driver_id: 5 });
+  // Reloaded: the order now shows its assigned delivery, with change and cancel instead of create
+  assert.equal(deliveryPillOf(screen.app).textContent, 'Driver assigned');
+  assert.match(screen.app.textContent, /Eli Nguyen/);
+  assert.equal(screen.findButton('Create delivery'), undefined);
+  assert.ok(screen.findButton('Change driver') && screen.findButton('Cancel delivery'));
+});
+
+test('a manager assigns a driver to a pending delivery, and must choose one first', async () => {
+  const pending = { ...elisDelivery, driver_id: null, status: 'pending' };
+  const screen = setup((path, options) => {
+    if (options?.method === 'PATCH') return { ...pending, driver_id: 5, status: 'assigned' };
+    if (path === '/deliveries') return [pending];
+    if (path === '/drivers') return [{ id: 5, name: 'Eli Nguyen' }];
+    return [readyOrder];
+  });
+  screen.setUser(manager);
+  location.hash = '#/order-queue';
+  await screen.shopping.showOrderQueue();
+  await screen.findButton('Assign driver').fire('click'); await flush();
+  assert.match(screen.app.textContent, /Choose a driver first/);
+  assert.equal(screen.calls.length, 3);
+
+  screen.app.querySelectorAll('select')[0].value = '5';
+  await screen.findButton('Assign driver').fire('click'); await flush();
+  assert.equal(screen.calls[3].path, '/deliveries/5/driver');
+  assert.deepEqual(JSON.parse(screen.calls[3].options.body), { driver_id: 5 });
+});
+
+test('a manager cancels a delivery that has not been picked up', async () => {
+  const screen = setup((path, options) => {
+    if (options?.method === 'PATCH') return { ...elisDelivery, status: 'cancelled' };
+    if (path === '/deliveries') return [elisDelivery];
+    if (path === '/drivers') return [];
+    return [readyOrder];
+  });
+  screen.setUser(manager);
+  location.hash = '#/order-queue';
+  await screen.shopping.showOrderQueue();
+  await screen.findButton('Cancel delivery').fire('click'); await flush();
+  assert.equal(screen.calls[3].path, '/deliveries/5/status');
+  assert.deepEqual(JSON.parse(screen.calls[3].options.body), { status: 'cancelled' });
+});
+
+test('orders still in the kitchen load no delivery data and get no delivery controls', async () => {
+  const screen = setup(() => [placedOrder]);
+  screen.setUser(manager);
+  location.hash = '#/order-queue';
+  await screen.shopping.showOrderQueue();
+  assert.deepEqual(screen.calls.map(call => call.path), ['/orders/all']);
+  assert.equal(screen.app.querySelectorAll('select').length, 0);
+});
+
+test('a customer follows their delivery on the order page', async () => {
+  const outOrder = { ...placedOrder, id: 7, status: 'out_for_delivery' };
+  const screen = setup(path => path === '/orders/7/delivery' ? { ...elisDelivery, order_id: 7, status: 'picked_up' } : outOrder);
+  screen.setUser(customer);
+  location.hash = '#/orders/7';
+  await screen.shopping.showOrder(7); await flush();
+  assert.deepEqual(screen.calls.map(call => call.path), ['/orders/7', '/orders/7/delivery']);
+  const steps = screen.app.querySelectorAll('li');
+  assert.deepEqual(steps.map(step => step.textContent), ['Waiting for a driver', 'Driver assigned', 'Picked up', 'Delivered']);
+  assert.deepEqual(steps.map(step => step.class), ['step-done', 'step-done', 'step-current', 'step-todo']);
+});
+
+test('a ready order without a delivery yet tells the customer one is coming', async () => {
+  const screen = setup(path => {
+    if (path === '/orders/8/delivery') throw Object.assign(new Error('404 Order 8 has no delivery yet'), { status: 404 });
+    return readyOrder;
+  });
+  screen.setUser(customer);
+  location.hash = '#/orders/8';
+  await screen.shopping.showOrder(8); await flush();
+  assert.match(screen.app.textContent, /A delivery will be arranged shortly/);
 });

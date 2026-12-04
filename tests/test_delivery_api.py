@@ -115,6 +115,18 @@ def test_a_driver_lists_only_their_own_deliveries(client, demo):
     assert PENDING_DELIVERY not in [d["id"] for d in mine]  # pending has no driver yet
 
 
+def test_a_drivers_list_says_where_to_collect_and_deliver(client, demo):
+    """7.5: a driver cannot read the order, so their list carries its restaurant and address snapshot."""
+    orders = {o["id"]: o for o in json.loads(config.ORDERS_FILE.read_text(encoding="utf-8"))}
+
+    for delivery in client.get("/deliveries/mine", headers=as_(ELI)).json():
+        order = orders[delivery["order_id"]]
+        assert (delivery["restaurant_id"], delivery["delivery_address"]) == (
+            order["restaurant_id"], order["delivery_address"]
+        )
+    assert client.get(f"/orders/{OUT_ORDER}", headers=as_(ELI)).status_code == 404
+
+
 # --- 404: missing, or not yours ---
 
 

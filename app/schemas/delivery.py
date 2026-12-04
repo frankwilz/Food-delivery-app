@@ -38,6 +38,14 @@ class Delivery(BaseModel):
     updated_at: datetime = Field(description="When the delivery last changed (UTC).")
 
 
+class DriverDelivery(Delivery):
+    """A delivery as its driver sees it in `GET /deliveries/mine`: with where to collect and deliver it.
+    Both come from the order's checkout snapshot, since a driver cannot read the order itself."""
+
+    restaurant_id: int = Field(description="Where to pick the order up.")
+    delivery_address: str = Field(description="Where to deliver it, as saved at checkout.")
+
+
 class DeliveryCreate(BaseModel):
     """Body of `POST /orders/{order_id}/delivery`. It may be left out entirely."""
 

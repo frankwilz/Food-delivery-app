@@ -200,8 +200,18 @@ class DeliveryService:
         return newest_first(deliveries)
 
     def list_for_driver(self, driver_id: int) -> list[dict]:
-        """The deliveries assigned to this driver, newest first."""
-        return newest_first(self.delivery_repository.get_by_driver(driver_id))
+        """The deliveries assigned to this driver, newest first, each with the restaurant to collect from
+        and the address to deliver to (from the order's checkout snapshot)."""
+        orders = {order["id"]: order for order in self.order_repository.get_all()}
+        return [
+            {
+                **delivery,
+                "restaurant_id": orders[delivery["order_id"]]["restaurant_id"],
+                "delivery_address": orders[delivery["order_id"]]["delivery_address"],
+            }
+            for delivery in newest_first(self.delivery_repository.get_by_driver(driver_id))
+            if delivery["order_id"] in orders
+        ]
 
     def list_drivers(self) -> list[dict]:
         """The active drivers a manager can assign, by id."""
