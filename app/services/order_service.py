@@ -142,12 +142,8 @@ class OrderService:
         can cancel any order the transition table allows (`placed` or `preparing`). The cancelled
         order stays in orders.json with its snapshot, so it can still be retrieved."""
         with transaction(self.order_repository):
-            if account["role"] == MANAGER_ROLE:
-                order = self.get(order_id)
-            else:
-                # Another customer's order is "not found", the same as for reads
-                order = self.get_for_customer(account["id"], order_id)
-                if order["status"] != PLACED:
-                    raise CustomerCannotCancelError(order)
+            order = self.get_for_account(account, order_id)
+            if account["role"] != MANAGER_ROLE and order["status"] != PLACED:
+                raise CustomerCannotCancelError(order)
             check_transition(order["status"], CANCELLED)
             return self.order_repository.update_status(order_id, CANCELLED, now())
