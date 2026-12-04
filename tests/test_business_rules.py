@@ -29,6 +29,7 @@ REQUIRED_RULES = [
     "A status change never rewrites the order's history",
     "A delivery is only created for a `ready` order, and an order has at most one active delivery",
     "Only an active driver can be assigned to a delivery",
+    "A delivery and its order never disagree after a successful status change",
 ]
 
 
