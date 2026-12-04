@@ -61,6 +61,7 @@ Build both final submission images from the same assessed commit. Final release 
 - JSON locks protect threads in one backend process. Run one Uvicorn worker; multiple processes or backend replicas need shared storage locking or a database.
 - Atomic replacement protects each JSON file separately. Updates spanning two files are not crash-atomic; checkout saves the order first and recovers the cart on retry. Delivery save errors roll the order back; interrupted moves block cancellation/reassignment until the original move is retried (see Delivery Lifecycle).
 - Docker volumes retain existing data rather than merging new seed files. A deliberate volume reset erases saved state.
+- Notifications are never pruned, and every new one rewrites `notifications.json`; each signed-in tab also polls the unread count every 20 seconds. That suits this demo; real use needs pruning of old notifications, or a database.
 - The Compose deployment is a local demo with HTTP, demo accounts and a fixed demo signing key. Final image exports and independent deployment verification remain pending in the M3 issues.
 
 ## Setup
@@ -196,6 +197,7 @@ The page must be served on port `5500`, either from `localhost` or `127.0.0.1`. 
 10. **Delivery controls in the order queue (7.5, managers):** a `ready` order without an active delivery shows a driver picker and **Create delivery** (leave the picker on "Choose a driver" to create it `pending`). Once it has a delivery, the card shows its status and driver, with **Assign driver** / **Change driver** and **Cancel delivery** until the food is picked up. Delivery data (`GET /deliveries`, `GET /drivers`) is only loaded when the list has an order that is `ready` or later.
 11. **My deliveries (7.5, drivers):** signed in as `eli.nguyen@example.com`, a **My deliveries** link appears in the header (`#/deliveries`). It lists the deliveries assigned to Eli, newest first, with the order, the restaurant to collect from and the delivery address, and one button for the next step: **Mark picked up**, then **Mark delivered**. Each step also moves the order (`out_for_delivery`, then `delivered`), and a refused step shows the API's message. Other roles see a "drivers only" message without calling the API.
 12. **Delivery progress for customers (7.5):** once an order is `ready` or later, its detail page shows a **Delivery** section with the steps *Waiting for a driver → Driver assigned → Picked up → Delivered* and the current one highlighted (`GET /orders/{order_id}/delivery`). A `ready` order without a delivery yet says one will be arranged shortly.
+13. **Notifications:** signed in, a bell appears in the header with a red badge counting unread notifications. As Ben, check out: the bell shows 1. As Dev, the bell shows the new order; move it to `preparing` and `ready` and assign Eli. As Eli, the bell shows the new delivery, and clicking it opens **My deliveries**. As Ben, the bell lists every step, newest first; clicking one opens that order and **Mark all read** clears the badge. Signing out removes the bell and stops polling.
 
 **Full delivery demo in the browser (7.5):** as Dev, open **Order queue** → filter **Ready** → order #8 shows delivery #5 *Waiting for a driver*: pick **Eli Nguyen** and click **Assign driver**. Sign out, sign in as Eli, open **My deliveries** → **Mark picked up** → **Mark delivered**. Sign in as Ben (`ben.carter@example.com`): **My orders** shows order #8 as *Delivered*, and its page shows every delivery step done. As Dev again, **Reports** now counts the order in revenue.
 
@@ -273,6 +275,10 @@ Source record: dataset version **1**, published April 29, 2022, inspected Novemb
 | `GET` | `/reports/revenue-by-restaurant` | **Manager only.** Revenue per restaurant from delivered orders, as 2-dp strings (200; 401; 403 customer, driver or deactivated). See [Reports](#reports). |
 | `GET` | `/reports/top-items` | **Manager only.** Total quantity per menu item, cancelled orders excluded (200; 401; 403). |
 | `GET` | `/reports/orders-by-status` | **Manager only.** Order count for every status, zeros included (200; 401; 403). |
+| `GET` | `/notifications` | The signed-in account's notifications, newest first; `?unread=true` for unread only, `?limit=` 1–100 (default 50) (200; 401; 403 deactivated; 422). See [Notifications](#notifications). |
+| `GET` | `/notifications/unread-count` | `{"unread": n}` for the signed-in account (200; 401; 403). |
+| `PATCH` | `/notifications/{notification_id}/read` | Marks one of the caller's notifications read and returns it; repeating it is harmless (200; 401; 403; 404 missing or another account's). |
+| `POST` | `/notifications/read-all` | Marks all the caller's unread notifications read: `{"marked_read": n}` (200; 401; 403). |
 | `GET` | `/docs` | Opens FastAPI's interactive Swagger UI. |
 | `GET` | `/openapi.json` | Returns the generated OpenAPI schema. |
 
@@ -554,6 +560,46 @@ Transactions protect purchase verification and duplicate checks in a single serv
 multiple workers or hosts require database transactions and a unique `(order_id, menu_item_id)`
 constraint. Comments are plain text; moderation, review editing and abuse reporting are future work.
 
+## Notifications
+
+Signed-in accounts get in-app notifications about their orders and deliveries. They are created by the backend at
+the moment a status change is saved, never by routes or the browser, and each account can only read and mark its own
+(another account's notification is `404`).
+
+| Event (service method) | Type | Who is notified | Message |
+| --- | --- | --- | --- |
+| Checkout (`CheckoutService.checkout`) | `order_placed` / `new_order` | The customer / every active manager | Your order #12 has been placed. / New order #12 is waiting in the order queue. |
+| Manager moves the order (`OrderService.change_status`) | `order_preparing`, `order_ready` | The customer | The restaurant is preparing your order #12. / Your order #12 is ready and waiting for a driver. |
+| Customer cancels (`OrderService.cancel`) | `order_cancelled` / `order_cancelled_by_customer` | The customer / every active manager | Your order #12 was cancelled. / Order #12 was cancelled by the customer. |
+| Manager cancels (`OrderService.cancel`) | `order_cancelled` | The customer | Your order #12 was cancelled by the restaurant. |
+| A driver is assigned (`DeliveryService.create_for_order` with a driver, `assign_driver`) | `driver_assigned` / `delivery_assigned` | The customer / the driver | Eli Nguyen will deliver your order #12. / New delivery #3 for order #12. |
+| The driver is changed (`assign_driver`) | `delivery_reassigned` (plus the two above) | The previous driver | Delivery #3 for order #12 was reassigned to another driver. |
+| Picked up / delivered (`DeliveryService.update_status`) | `order_out_for_delivery`, `order_delivered` | The customer | Your order #12 is on its way. / Your order #12 has been delivered. Enjoy! |
+| Delivery cancelled (`DeliveryService.update_status`) | `delivery_cancelled` | Its driver, if it had one | Delivery #3 for order #12 was cancelled. |
+
+The account that made a change is notified too (a customer gets "Order placed" as a confirmation). Managers are not
+linked to restaurants, so every active manager hears about every order. A pending delivery without a driver, and
+assigning the same driver again, notify no one.
+
+**Design.** `app/services/notifier.py` holds every recipient and message rule. `OrderService`, `CheckoutService` and
+`DeliveryService` receive a `Notifier` through their constructor (wired in `app/api/dependencies.py`) and call one
+method per event; built without one, they get `NullNotifier`, which does nothing. Each call happens **after** the
+service's `transaction(...)` block, so a refused or failed status change never reaches it. Writing the notification
+inside the same transaction would not make the two files atomic together (see [Known limitations](#known-limitations)),
+and it would turn a notification storage error into a `500` for a status change that was already saved. Instead the
+notifier logs such an error and the request still succeeds: at worst a notification is lost, while the order and
+delivery statuses stay the source of truth.
+
+**Storage.** `data/notifications.json` (or `DATA_DIR/notifications.json`) is seeded empty. Each record has `id`,
+`recipient_id`, `type`, `message`, `order_id`, `delivery_id` (delivery events only), `created_at` (UTC) and `is_read`.
+All recipients of one event are saved in one write. A missing file reads as empty and is created by the first
+notification, so Docker volumes from before this feature work without a reset. Notifications are never deleted.
+
+**Frontend.** Signed-in accounts see a bell in the header (`frontend/notifications.mjs`). Its badge polls
+`GET /notifications/unread-count` every 20 seconds, skips requests while the tab is hidden, backs off after errors and
+stops on sign-out; it also refreshes after each page change. Opening the bell lists the newest notifications; clicking
+one marks it read and opens the order (drivers: **My deliveries**); **Mark all read** clears the badge.
+
 ## Business Rules
 
 Cross-subsystem rules are enforced by backend services, request schemas and shared authentication dependencies, never only in the frontend. Each row names the code that enforces the rule and a test that proves it. `tests/test_business_rules.py` checks that every test named here exists.
@@ -575,6 +621,7 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 | A status change never rewrites the order's history | `OrderRepository.update_status` writes only `status` and `updated_at`; items, prices, totals and the address stay as saved at checkout | `tests/test_order_lifecycle.py::test_status_change_leaves_the_snapshot_byte_for_byte_unchanged`, `tests/test_order_lifecycle.py::test_delivered_and_cancelled_orders_keep_their_history` |
 | A delivery is only created for a `ready` order, and an order has at most one active delivery | `DeliveryService.create_for_order` checks and creates under the deliveries and orders locks; a cancelled delivery can be followed by a new one | `tests/test_delivery_service.py::test_order_must_be_ready`, `tests/test_delivery_service.py::test_second_active_delivery_for_the_same_order_is_rejected`, `tests/test_delivery_service.py::test_two_managers_creating_at_once_make_one_delivery` |
 | A delivery and its order never disagree after a successful status change | `DeliveryService.update_status` checks both transition tables, then saves the order and the delivery under one `transaction`; a failed second save is finished by a retry (see [Delivery Lifecycle](#delivery-lifecycle)) | `tests/test_delivery_progress.py::test_the_whole_delivery_from_ready_to_delivered_stays_in_step`, `tests/test_delivery_progress.py::test_an_order_that_cannot_move_stops_the_delivery_too`, `tests/test_delivery_progress.py::test_delivery_save_failure_rolls_back_the_order_and_retry_succeeds` |
+| Notifications are only created for status changes that succeed | `Notifier` (`app/services/notifier.py`) is called by `CheckoutService`, `OrderService` and `DeliveryService` only after their `transaction(...)` has saved the change; a refused or failed change never reaches it, and a notification storage error is logged without failing the change | `tests/test_notification_events.py::test_refused_order_changes_create_no_notification`, `tests/test_notification_events.py::test_refused_delivery_changes_create_no_notification`, `tests/test_notification_events.py::test_delivery_save_error_rolls_back_and_notifies_no_one`, `tests/test_notification_events.py::test_notification_storage_error_does_not_fail_the_status_change` |
 | Only an active driver can be assigned to a delivery | `DeliveryService.get_driver`, used by `create_for_order` and `assign_driver`: the account must exist (`404`), have the `driver` role and be active (`409`) | `tests/test_delivery_service.py::test_a_non_driver_cannot_be_assigned`, `tests/test_delivery_service.py::test_a_deactivated_driver_cannot_be_assigned`, `tests/test_delivery_service.py::test_an_unknown_driver_is_404` |
 
 **Gap found and fixed (5.3):** the one-restaurant rule was only checked when an item was added. If `carts.json` was changed outside the API, checkout would accept a cart that mixed restaurants and save an order with another restaurant's item. `CheckoutService.prepare` now rechecks every item's restaurant with the same `DifferentRestaurantError` and refuses with `409`.
@@ -699,7 +746,7 @@ The default data directory is `data/` at the repository root. Set the `DATA_DIR`
 DATA_DIR=/absolute/path/to/test-data python -m uvicorn app.main:app --reload
 ```
 
-The configured directory must contain all six files: `restaurants.json`, `menu_items.json`, `customers.json`, `carts.json`, `orders.json` and `deliveries.json`. This setting allows automated tests to use isolated temporary data instead of modifying the committed representative data.
+The configured directory must contain all six files: `restaurants.json`, `menu_items.json`, `customers.json`, `carts.json`, `orders.json` and `deliveries.json`. `notifications.json` (seeded empty) and `reviews.json` are optional: a missing one reads as empty and is created by its first write. This setting allows automated tests to use isolated temporary data instead of modifying the committed representative data.
 
 Login tokens are configured with two more environment variables:
 
@@ -791,12 +838,15 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_order_statuses.py` | Order statuses and the transition table (6.1): the table covers exactly `ORDER_STATUSES`, every allowed move passes, every other move (same status, backwards, skipping a step, leaving a final status) is refused with `409`, unknown statuses are rejected, saved `placed` orders still load, every status is accepted by the `Order` model, and no status string is written anywhere else in `app/`. |
 | `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. Report endpoints (8.3): 401 without a token, 403 for customers, drivers and deactivated accounts, 200 for the manager with data and with empty data, and the OpenAPI response shapes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |
+| `tests/test_notification_service.py`, `tests/test_notifier.py` | Notification storage (missing file reads as empty, one save per event, concurrent writes and mark-read keep every change), newest-first lists, unread counts, own-only mark-read (`404` otherwise), and each event's recipients and messages, including active managers only and a logged (not raised) storage error. |
+| `tests/test_notifications_api.py`, `tests/test_notification_events.py` | The four notification endpoints (ownership, filters, limits, `401`/`403`/`404`/`422`, missing file, OpenAPI), and every event through the real API: checkout, kitchen moves, customer/manager cancels, driver assignment and reassignment, pickup, delivery and cancellation; refused or failed changes create no notification, and a notification write error does not fail the change. |
 | `tests/test_concurrency.py` | Concurrent JSON changes, unique IDs, active-cart creation and one order per cart within one server process. |
 | `tests/test_demo_scenarios.py`, `tests/test_regressions.py` | Full subsystem/demo scenarios and reproductions of the checkout/cart race fixed in PR #95; restored through the 5.8 PR. |
 | `tests/test_m3_scenarios.py` | The five authenticated M3 workflows (9.5): fulfillment through delivery/reports, unavailable checkout with no partial writes, current pricing, address snapshots, eligible cancellation and invalid transitions. All six JSON stores are isolated; saved relationships and read-only reports are checked. |
 | `tests/test_workflow.py` | Five-file data consistency, the seeded checkout demo, and a new customer's registration → login → browsing → cart → checkout → order retrieval. |
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
 | `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, and a report discarded after sign-out. |
+| `tests/frontend/notifications.test.mjs` | Notification calls, badge text, links per role, the unread-count poller (interval, sign-out, stale account, backoff, hidden tab) and the bell (list, plain-text messages, mark read and navigate, mark all read, retry, account change). |
 | `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. 6.5: status pills in order history and detail; the Cancel button only while `placed`, posting to `/orders/{id}/cancel` and rendering the returned order; a refused cancel shows the API message and reloads the order, dropping the button once it moved on; the order queue is managers-only with no request otherwise, offers only the allowed moves per status, sends `PATCH /orders/{id}/status` or the cancel call and reloads, filters by status, and shows a `409`. |
 | `tests/frontend/roles.test.mjs` | 9.8: the role names match the API's, `hasRole` with several roles and when signed out, `isManager`, and `canViewReports` for each role. |
 | `tests/frontend/orders.test.mjs` | 6.5: status labels in lifecycle order, the next manager step for each status, which roles and statuses get a Cancel button, `canManageOrders` per role, and the paths, methods and bodies of the three order-management calls. |
@@ -819,6 +869,7 @@ Food-delivery-app/
 │   │       ├── checkout.py
 │   │       ├── customers.py
 │   │       ├── menu.py
+│   │       ├── notifications.py
 │   │       ├── orders.py
 │   │       └── restaurants.py
 │   ├── core/
@@ -830,6 +881,7 @@ Food-delivery-app/
 │   │   ├── customer_repository.py
 │   │   ├── json_repository.py      # JsonRepository base: load, atomic save, next_id
 │   │   ├── menu_item_repository.py
+│   │   ├── notification_repository.py
 │   │   ├── order_repository.py
 │   │   └── restaurant_repository.py
 │   ├── schemas/
@@ -839,6 +891,7 @@ Food-delivery-app/
 │   │   ├── error.py
 │   │   ├── health.py
 │   │   ├── menu_item.py
+│   │   ├── notification.py
 │   │   ├── order.py
 │   │   └── restaurant.py
 │   ├── services/
@@ -847,6 +900,8 @@ Food-delivery-app/
 │   │   ├── checkout_service.py
 │   │   ├── customer_service.py
 │   │   ├── menu_service.py
+│   │   ├── notification_service.py
+│   │   ├── notifier.py               # which event notifies whom, and the message
 │   │   ├── order_service.py
 │   │   ├── pricing.py
 │   │   └── restaurant_service.py
@@ -856,6 +911,7 @@ Food-delivery-app/
 │   ├── customers.json
 │   ├── deliveries.json
 │   ├── menu_items.json
+│   ├── notifications.json          # seeded empty
 │   ├── orders.json
 │   └── restaurants.json
 ├── docs/
@@ -869,6 +925,7 @@ Food-delivery-app/
 │   ├── account.mjs                 # registration, sign-in and account forms
 │   ├── shopping.mjs                # menu/cart actions, checkout, order views and the order queue
 │   ├── orders.mjs                  # order status labels, which buttons to offer, order-management calls
+│   ├── notifications.mjs           # header bell, unread badge and polling
 │   ├── roles.mjs                   # role names (mirroring app/schemas/customer.py) and role checks
 │   ├── shopping.css
 │   └── styles.css                  # page styles

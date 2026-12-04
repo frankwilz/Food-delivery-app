@@ -43,7 +43,7 @@ Both containers should become healthy. Compose uses the loaded images `food-deli
 
 Keep the website's API address at `http://127.0.0.1:8000`. The browser calls that published host port. Both `localhost:5500` and `127.0.0.1:5500` are accepted frontend origins.
 
-`openapi.json` is a checked snapshot of the app's API contract. `demo-data.json` is a reference bundle of all six seed datasets baked into the backend image, with their source commit. Editing that reference file does not change running containers. The packaged demo uses the committed four-restaurant catalog; the optional 100-restaurant Kaggle import is not needed or downloaded during deployment.
+`openapi.json` is a checked snapshot of the app's API contract. `demo-data.json` is a reference bundle of all six seed datasets baked into the backend image, with their source commit. It predates notifications: images built after the notifications feature also seed an empty `notifications.json`, so regenerate this bundle with the next release. Editing that reference file does not change running containers. The packaged demo uses the committed four-restaurant catalog; the optional 100-restaurant Kaggle import is not needed or downloaded during deployment.
 
 ## Sign in and roles
 
@@ -80,7 +80,7 @@ docker compose up -d --wait
 docker compose logs --tail=100
 ```
 
-The named volume keeps all six data files across restart and container replacement; a new volume is initialized from the backend image. Compose sets `DATA_DIR` and a stable local-demo signing key. Login tokens survive restarts until expiry (60 minutes). `down` keeps saved data. Only use `docker compose down --volumes` when deliberately erasing this demo's saved accounts, carts and orders; the next startup then restores the image seeds.
+The named volume keeps all data files across restart and container replacement; a new volume is initialized from the backend image. Notifications are kept in the same volume (`notifications.json`): a volume created before that feature has no such file, which the backend reads as no notifications and creates on the first one, so no reset is needed. Compose sets `DATA_DIR` and a stable local-demo signing key. Login tokens survive restarts until expiry (60 minutes). `down` keeps saved data. Only use `docker compose down --volumes` when deliberately erasing this demo's saved accounts, carts and orders; the next startup then restores the image seeds.
 
 If images are missing, load both archives and check `docker image ls`; Compose intentionally does not pull them. If a port is busy, stop the existing local server/container using it. If the UI cannot reach the API, check `/health`, the API address and `docker compose ps/logs`. An existing volume retains its records when images change, so changed seeds do not overwrite saved data.
 
