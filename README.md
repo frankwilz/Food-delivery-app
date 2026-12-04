@@ -452,6 +452,14 @@ A protected route answers `401` without a valid token, and `403` for a deactivat
 | `GET` | `/orders/{order_id}` | Any signed-in account | Own orders only (another customer's order is `404`); a manager can read any order (6.4). |
 | `PATCH` | `/orders/{order_id}/status` | Manager | Only `preparing` or `ready`, along the transition table (6.2). |
 | `POST` | `/orders/{order_id}/cancel` | Customer or manager | A customer only their own order while `placed`; a manager while `placed` or `preparing`; drivers `403` (6.3). |
+| `POST` | `/orders/{order_id}/delivery` | Manager | Only for a `ready` order with no active delivery (7.2). |
+| `GET` | `/orders/{order_id}/delivery` | Any signed-in account | Own orders only; a manager any order. |
+| `GET` | `/deliveries` | Manager | Every delivery, optional `?status=` filter. |
+| `GET` | `/deliveries/mine` | Driver | Only the deliveries assigned to the driver. |
+| `GET` | `/deliveries/{delivery_id}` | Any signed-in account | Manager any; driver only their own; customer only their orders' deliveries (otherwise `404`). |
+| `PATCH` | `/deliveries/{delivery_id}/driver` | Manager | Only while `pending` or `assigned`; the account must be an active driver (7.2). |
+| `PATCH` | `/deliveries/{delivery_id}/status` | Manager or driver | A driver only their own delivery (otherwise `404`); only a manager can cancel (7.3). |
+| `GET` | `/drivers` | Manager | Active drivers, for assigning. |
 | `GET` | `/reports/revenue-by-restaurant` | Manager | Reporting role (`REPORTING_ROLES`). |
 | `GET` | `/reports/top-items` | Manager | Reporting role (`REPORTING_ROLES`). |
 | `GET` | `/reports/orders-by-status` | Manager | Reporting role (`REPORTING_ROLES`). |
@@ -464,7 +472,7 @@ Every account has exactly one role, stored in `data/customers.json`. `POST /cust
 | --- | --- | --- |
 | `customer` | Browse restaurants and menus, manage its own profile, cart, checkout and orders. | `ana.souza@example.com` |
 | `manager` | Everything a signed-in account can do, plus create and update restaurants and menu items, and read the reports. | `dev.patel@example.com` |
-| `driver` | Sign in and use the signed-in endpoints for its own account. Delivery endpoints come with section 7 (#122), which will use `require_roles("driver", ...)`. Refused (`403`) on manager-only endpoints. | `eli.nguyen@example.com` |
+| `driver` | Sign in and use the signed-in endpoints for its own account; list its deliveries (`GET /deliveries/mine`) and mark them picked up and delivered (`PATCH /deliveries/{delivery_id}/status`). Refused (`403`) on manager-only endpoints and when cancelling a delivery. | `eli.nguyen@example.com` |
 
 **Decision (#123): reports are manager-only.** Reporting gets no separate role: the manager already runs restaurants and menus, and another role would add an account and more permission cases without anything in M3 needing it. The decision lives in one place, `REPORTING_ROLES = ("manager",)` in `app/api/dependencies.py`, so a reporting role can be added later by adding it there.
 
@@ -550,6 +558,21 @@ pending → assigned → picked_up → delivered
 - **Assigning a driver (7.2):** `DeliveryService.assign_driver` sets the driver of a `pending` delivery (it becomes `assigned`) or changes the driver of an `assigned` one. The account must exist (`404`), have the `driver` role and be active (`409` for a customer, a manager or a deactivated driver). Once picked up, the driver cannot change (`409`).
 - **Progress and completion (7.3):** `DeliveryService.update_status` moves a delivery along the table. The assigned driver or a manager marks it `picked_up` and then `delivered` (`complete`); only a manager can cancel. Both moves need a driver on the delivery. Every move is checked against **both** tables (`check_delivery_transition` and the orders' `check_transition`) before anything is written, so a refused move (`409`) changes neither file.
 - **Who sees what:** a manager can read any delivery, a driver only those assigned to them, and a customer only the deliveries of their own orders. Anything else is `404`, as for orders, so ids of other people's deliveries are not revealed.
+
+**Endpoints (7.4)**, in `app/api/routes/deliveries.py`. Roles are checked by the route's dependency before anything is read, so a refused request writes nothing; every error uses the shared `{"detail": "..."}` format.
+
+| Method | Path | Who | Responses |
+| --- | --- | --- | --- |
+| `POST` | `/orders/{order_id}/delivery` | Manager | `201` the delivery; body optional, `{"driver_id": 5}` assigns straight away. `404` no such order or driver; `409` order not `ready`, already has an active delivery, or not an active driver. |
+| `GET` | `/orders/{order_id}/delivery` | Any signed-in account | `200` the order's current delivery (active, or else the latest). `404` not your order, or no delivery yet. |
+| `GET` | `/deliveries` | Manager | `200` every delivery, newest first; `?status=pending` etc. to filter. |
+| `GET` | `/deliveries/mine` | Driver | `200` the driver's own deliveries, newest first. |
+| `GET` | `/deliveries/{delivery_id}` | Any signed-in account | `200`, or `404` if the account may not see it. |
+| `PATCH` | `/deliveries/{delivery_id}/driver` | Manager | Body `{"driver_id": 5}`. `200` now `assigned`. `404` no such delivery or driver; `409` past `assigned`, or not an active driver. |
+| `PATCH` | `/deliveries/{delivery_id}/status` | Assigned driver or manager | Body `{"status": "picked_up"}`, `"delivered"` or `"cancelled"` (manager only). `200`; `403` a driver cancelling; `404` another driver's delivery; `409` a move either table refuses; `422` any other status. |
+| `GET` | `/drivers` | Manager | `200` the active drivers (`id`, `name`), for choosing whom to assign. |
+
+Demo with the committed data: order 8 is `ready` and its delivery 5 is `pending`. As Dev (manager) assign Eli with `PATCH /deliveries/5/driver` `{"driver_id": 5}`; as Eli (driver) send `PATCH /deliveries/5/status` with `{"status": "picked_up"}` and then `{"status": "delivered"}`; `GET /orders/8` now shows `delivered`, and the revenue report includes it.
 
 ### Keeping the order in step: write order and recovery (7.3)
 

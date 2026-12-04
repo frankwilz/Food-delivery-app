@@ -8,7 +8,7 @@ from app.repositories.order_repository import OrderRepository
 from app.schemas.delivery import ASSIGNED, CANCELLED, DELIVERED, PENDING, PICKED_UP
 from app.schemas.order import DELIVERED as ORDER_DELIVERED
 from app.schemas.order import OUT_FOR_DELIVERY, READY
-from app.services.order_service import MANAGER_ROLE, OrderNotFoundError, check_transition
+from app.services.order_service import MANAGER_ROLE, OrderNotFoundError, check_transition, newest_first
 
 DRIVER_ROLE = "driver"
 
@@ -59,6 +59,11 @@ class ActiveDeliveryExistsError(ConflictError):
             f"Order {order_id} already has an active delivery ({delivery['id']}, '{delivery['status']}'). "
             f"Cancel it before creating another."
         )
+
+
+class NoDeliveryForOrderError(NotFoundError):
+    def __init__(self, order_id: int):
+        super().__init__(f"Order {order_id} has no delivery yet")
 
 
 class DriverNotFoundError(NotFoundError):
@@ -186,6 +191,36 @@ class DeliveryService:
             return self.delivery_repository.update(
                 delivery_id, {"driver_id": driver_id, "status": ASSIGNED, "updated_at": now()}
             )
+
+    def list_all(self, status: str | None = None) -> list[dict]:
+        """Every delivery, newest first, optionally only those in one status (manager)."""
+        deliveries = self.delivery_repository.get_all()
+        if status is not None:
+            deliveries = [delivery for delivery in deliveries if delivery["status"] == status]
+        return newest_first(deliveries)
+
+    def list_for_driver(self, driver_id: int) -> list[dict]:
+        """The deliveries assigned to this driver, newest first."""
+        return newest_first(self.delivery_repository.get_by_driver(driver_id))
+
+    def list_drivers(self) -> list[dict]:
+        """The active drivers a manager can assign, by id."""
+        return [
+            {"id": account["id"], "name": account["name"]}
+            for account in self.customer_repository.get_all()
+            if account["role"] == DRIVER_ROLE and account["is_active"]
+        ]
+
+    def get_for_order(self, account: dict, order_id: int) -> dict:
+        """The order's current delivery: its active one, or else the most recent. A manager can ask
+        about any order; everyone else only about their own orders (404 otherwise, as for orders)."""
+        order = self.order_repository.get_by_id(order_id)
+        if order is None or (account["role"] != MANAGER_ROLE and order["customer_id"] != account["id"]):
+            raise OrderNotFoundError(order_id)
+        deliveries = self.delivery_repository.get_for_order(order_id)
+        if not deliveries:
+            raise NoDeliveryForOrderError(order_id)
+        return deliveries[-1]
 
     def get_for_account(self, account: dict, delivery_id: int) -> dict:
         """A manager can read any delivery; a driver only the deliveries assigned to them; a customer

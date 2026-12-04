@@ -29,6 +29,7 @@ from app.services.auth_service import (
 from app.services.cart_service import CartService
 from app.services.checkout_service import CheckoutService
 from app.services.customer_service import CustomerService
+from app.services.delivery_service import DeliveryService
 from app.services.menu_service import MenuService
 from app.services.order_service import OrderService
 from app.services.report_service import ReportService
@@ -100,6 +101,14 @@ def get_checkout_service(
 
 def get_order_service(orders: OrderRepository = Depends(get_order_repository)) -> OrderService:
     return OrderService(orders)
+
+
+def get_delivery_service(
+    deliveries: DeliveryRepository = Depends(get_delivery_repository),
+    orders: OrderRepository = Depends(get_order_repository),
+    customers: CustomerRepository = Depends(get_customer_repository),
+) -> DeliveryService:
+    return DeliveryService(deliveries, orders, customers)
 
 
 def get_report_service(

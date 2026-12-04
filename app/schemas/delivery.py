@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # DELIVERED and CANCELLED are the same words as the order statuses, so they are taken from the
 # order schema rather than written twice (tests/test_order_statuses.py checks for that).
@@ -36,3 +36,45 @@ class Delivery(BaseModel):
     )
     created_at: datetime = Field(description="When the delivery was created (UTC).")
     updated_at: datetime = Field(description="When the delivery last changed (UTC).")
+
+
+class DeliveryCreate(BaseModel):
+    """Body of `POST /orders/{order_id}/delivery`. It may be left out entirely."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"example": {"driver_id": 5}})
+
+    driver_id: int | None = Field(
+        default=None, description="Assign this driver straight away (`assigned`); leave out for `pending`."
+    )
+
+
+class DriverAssignment(BaseModel):
+    """Body of `PATCH /deliveries/{delivery_id}/driver`."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"example": {"driver_id": 5}})
+
+    driver_id: int = Field(description="An active account with the `driver` role.")
+
+
+# Statuses set with `PATCH /deliveries/{delivery_id}/status`. `assigned` is set by assigning a driver.
+STATUS_UPDATE_STATUSES = (PICKED_UP, DELIVERED, CANCELLED)
+
+
+class DeliveryStatusUpdate(BaseModel):
+    """Body of `PATCH /deliveries/{delivery_id}/status`."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"example": {"status": PICKED_UP}})
+
+    status: Literal[STATUS_UPDATE_STATUSES] = Field(
+        description=(
+            "`picked_up` (from `assigned`, sets the order `out_for_delivery`), `delivered` (from `picked_up`, "
+            "sets the order `delivered`) or `cancelled` (manager only, from `pending` or `assigned`)."
+        )
+    )
+
+
+class Driver(BaseModel):
+    """A driver a manager can assign, from `GET /drivers`."""
+
+    id: int
+    name: str

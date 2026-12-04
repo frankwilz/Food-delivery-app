@@ -5,7 +5,7 @@ import logging
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
-from app.api.routes import auth, cart, checkout, customers, menu, orders, reports, restaurants
+from app.api.routes import auth, cart, checkout, customers, deliveries, menu, orders, reports, restaurants
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
 from app.schemas.error import ErrorResponse
 from app.schemas.health import HealthResponse
@@ -77,4 +77,5 @@ app.include_router(auth.router)
 app.include_router(cart.router)
 app.include_router(checkout.router)
 app.include_router(orders.router)
+app.include_router(deliveries.router)
 app.include_router(reports.router)
