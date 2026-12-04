@@ -1,0 +1,540 @@
+{
+  "format_version": 1,
+  "seed_source_commit": "bc396e7c17be16f4accfd99881eaf08ea9b0e297",
+  "files": {
+    "carts.json": [
+      {
+        "id": 1,
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 1,
+            "quantity": 1
+          },
+          {
+            "menu_item_id": 2,
+            "quantity": 2
+          }
+        ],
+        "status": "checked_out"
+      },
+      {
+        "id": 2,
+        "customer_id": 3,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 4,
+            "quantity": 1
+          }
+        ],
+        "status": "checked_out"
+      },
+      {
+        "id": 3,
+        "customer_id": 2,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 4,
+            "quantity": 2
+          },
+          {
+            "menu_item_id": 5,
+            "quantity": 1
+          }
+        ],
+        "status": "active"
+      },
+      {
+        "id": 4,
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 1,
+            "quantity": 2
+          },
+          {
+            "menu_item_id": 3,
+            "quantity": 1
+          }
+        ],
+        "status": "checked_out"
+      },
+      {
+        "id": 5,
+        "customer_id": 3,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 4,
+            "quantity": 3
+          },
+          {
+            "menu_item_id": 5,
+            "quantity": 2
+          }
+        ],
+        "status": "checked_out"
+      },
+      {
+        "id": 6,
+        "customer_id": 2,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 4,
+            "quantity": 2
+          }
+        ],
+        "status": "checked_out"
+      },
+      {
+        "id": 7,
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 3,
+            "quantity": 2
+          }
+        ],
+        "status": "checked_out"
+      },
+      {
+        "id": 8,
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 2,
+            "quantity": 1
+          },
+          {
+            "menu_item_id": 1,
+            "quantity": 1
+          }
+        ],
+        "status": "checked_out"
+      },
+      {
+        "id": 9,
+        "customer_id": 2,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 5,
+            "quantity": 3
+          }
+        ],
+        "status": "checked_out"
+      },
+      {
+        "id": 10,
+        "customer_id": 2,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 3,
+            "quantity": 1
+          }
+        ],
+        "status": "checked_out"
+      }
+    ],
+    "customers.json": [
+      {
+        "id": 1,
+        "name": "Ana Souza",
+        "email": "ana.souza@example.com",
+        "password_hash": "pbkdf2_sha256$600000$017d1cecc944021e8b188e51fc56c4a5$6da3dbe9bafd938ee30b5b4d743040f0698bbd00d50774c7db77682514bb8ee5",
+        "delivery_address": "1155 Bernard Avenue, Kelowna",
+        "role": "customer",
+        "is_active": true
+      },
+      {
+        "id": 2,
+        "name": "Ben Carter",
+        "email": "ben.carter@example.com",
+        "password_hash": "pbkdf2_sha256$600000$d016841ad565401b26ce4b443e3f217b$892b49efd321f31c491ea225d1408cb8189b93b734532e2b75d8243f1c6533ee",
+        "delivery_address": "3333 University Way, Kelowna",
+        "role": "customer",
+        "is_active": true
+      },
+      {
+        "id": 3,
+        "name": "Chloe Martin",
+        "email": "chloe.martin@example.com",
+        "password_hash": "pbkdf2_sha256$600000$1151d0d785d6e3093a415507b4066d4e$6053844adc95a5b29dec8ef9a39d77e4c609819bdde3d2c520194626c2e4ff8a",
+        "delivery_address": "780 Glenmore Road, Kelowna",
+        "role": "customer",
+        "is_active": false
+      },
+      {
+        "id": 4,
+        "name": "Dev Patel",
+        "email": "dev.patel@example.com",
+        "password_hash": "pbkdf2_sha256$600000$49627e1ed530568c23f41ca5fcb4a494$2bef153de052f1dcf95268fa591f52342018186772ed9c31d374cc582a987353",
+        "delivery_address": "1450 Water Street, Kelowna",
+        "role": "manager",
+        "is_active": true
+      },
+      {
+        "id": 5,
+        "name": "Eli Nguyen",
+        "email": "eli.nguyen@example.com",
+        "password_hash": "pbkdf2_sha256$600000$3742610297e040f994e68e9f69a9b20f$6fdf03e785ff4113be7970a9a782795c865dab9ad99f6f0cab77f1041b9f8ed9",
+        "delivery_address": "2090 Harvey Avenue, Kelowna",
+        "role": "driver",
+        "is_active": true
+      }
+    ],
+    "deliveries.json": [
+      {
+        "id": 1,
+        "order_id": 3,
+        "driver_id": 5,
+        "status": "delivered",
+        "created_at": "2026-11-20T18:40:00+00:00",
+        "updated_at": "2026-11-20T19:05:00+00:00"
+      },
+      {
+        "id": 2,
+        "order_id": 4,
+        "driver_id": 5,
+        "status": "delivered",
+        "created_at": "2026-11-22T13:00:00+00:00",
+        "updated_at": "2026-11-22T13:25:00+00:00"
+      },
+      {
+        "id": 3,
+        "order_id": 5,
+        "driver_id": 5,
+        "status": "delivered",
+        "created_at": "2026-11-26T20:10:00+00:00",
+        "updated_at": "2026-11-26T20:35:00+00:00"
+      },
+      {
+        "id": 4,
+        "order_id": 7,
+        "driver_id": 5,
+        "status": "picked_up",
+        "created_at": "2026-12-01T18:00:00+00:00",
+        "updated_at": "2026-12-01T18:15:00+00:00"
+      },
+      {
+        "id": 5,
+        "order_id": 8,
+        "driver_id": null,
+        "status": "pending",
+        "created_at": "2026-12-01T18:30:00+00:00",
+        "updated_at": "2026-12-01T18:30:00+00:00"
+      }
+    ],
+    "menu_items.json": [
+      {
+        "id": 1,
+        "restaurant_id": 1,
+        "name": "Pepperoni Pizza",
+        "description": "Classic pizza with mozzarella and pepperoni",
+        "price": 16.99,
+        "category": "Pizza",
+        "is_available": true,
+        "is_active": true
+      },
+      {
+        "id": 2,
+        "restaurant_id": 1,
+        "name": "Caesar Salad",
+        "description": "Romaine, parmesan, croutons and Caesar dressing",
+        "price": 9.49,
+        "category": "Salads",
+        "is_available": true,
+        "is_active": true
+      },
+      {
+        "id": 3,
+        "restaurant_id": 1,
+        "name": "Chicken Wings",
+        "description": "One pound of wings with your choice of sauce",
+        "price": 13.99,
+        "category": "Appetizers",
+        "is_available": false,
+        "is_active": true
+      },
+      {
+        "id": 4,
+        "restaurant_id": 2,
+        "name": "Crunchwrap Supreme",
+        "description": "Seasoned beef, nacho cheese and a crunchy tostada shell",
+        "price": 6.49,
+        "category": "Mains",
+        "is_available": true,
+        "is_active": true
+      },
+      {
+        "id": 5,
+        "restaurant_id": 2,
+        "name": "Cinnamon Twists",
+        "description": "Crispy twists dusted with cinnamon sugar",
+        "price": 2.29,
+        "category": "Desserts",
+        "is_available": true,
+        "is_active": true
+      }
+    ],
+    "orders.json": [
+      {
+        "id": 1,
+        "customer_id": 2,
+        "cart_id": 1,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 1,
+            "name": "Pepperoni Pizza",
+            "unit_price": 16.99,
+            "quantity": 1,
+            "line_total": 16.99
+          },
+          {
+            "menu_item_id": 2,
+            "name": "Caesar Salad",
+            "unit_price": 9.49,
+            "quantity": 2,
+            "line_total": 18.98
+          }
+        ],
+        "subtotal": 35.97,
+        "total": 35.97,
+        "delivery_address": "3333 University Way, Kelowna",
+        "status": "placed",
+        "created_at": "2026-11-15T18:30:00+00:00"
+      },
+      {
+        "id": 2,
+        "customer_id": 3,
+        "cart_id": 2,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 4,
+            "name": "Crunchwrap Supreme",
+            "unit_price": 6.49,
+            "quantity": 1,
+            "line_total": 6.49
+          }
+        ],
+        "subtotal": 6.49,
+        "total": 6.49,
+        "delivery_address": "780 Glenmore Road, Kelowna",
+        "status": "placed",
+        "created_at": "2026-11-02T12:05:00+00:00"
+      },
+      {
+        "id": 3,
+        "customer_id": 2,
+        "cart_id": 4,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 1,
+            "name": "Pepperoni Pizza",
+            "unit_price": 15.99,
+            "quantity": 2,
+            "line_total": 31.98
+          },
+          {
+            "menu_item_id": 3,
+            "name": "Chicken Wings",
+            "unit_price": 13.99,
+            "quantity": 1,
+            "line_total": 13.99
+          }
+        ],
+        "subtotal": 45.97,
+        "total": 45.97,
+        "delivery_address": "3333 University Way, Kelowna",
+        "status": "delivered",
+        "created_at": "2026-11-20T18:10:00+00:00",
+        "updated_at": "2026-11-20T19:05:00+00:00"
+      },
+      {
+        "id": 4,
+        "customer_id": 3,
+        "cart_id": 5,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 4,
+            "name": "Crunchwrap Supreme",
+            "unit_price": 6.49,
+            "quantity": 3,
+            "line_total": 19.47
+          },
+          {
+            "menu_item_id": 5,
+            "name": "Cinnamon Twists",
+            "unit_price": 2.29,
+            "quantity": 2,
+            "line_total": 4.58
+          }
+        ],
+        "subtotal": 24.05,
+        "total": 24.05,
+        "delivery_address": "780 Glenmore Road, Kelowna",
+        "status": "delivered",
+        "created_at": "2026-11-22T12:30:00+00:00",
+        "updated_at": "2026-11-22T13:25:00+00:00"
+      },
+      {
+        "id": 5,
+        "customer_id": 2,
+        "cart_id": 6,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 4,
+            "name": "Crunchwrap Supreme",
+            "unit_price": 6.49,
+            "quantity": 2,
+            "line_total": 12.98
+          }
+        ],
+        "subtotal": 12.98,
+        "total": 12.98,
+        "delivery_address": "3333 University Way, Kelowna",
+        "status": "delivered",
+        "created_at": "2026-11-26T19:45:00+00:00",
+        "updated_at": "2026-11-26T20:35:00+00:00"
+      },
+      {
+        "id": 6,
+        "customer_id": 2,
+        "cart_id": 7,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 3,
+            "name": "Chicken Wings",
+            "unit_price": 13.99,
+            "quantity": 2,
+            "line_total": 27.98
+          }
+        ],
+        "subtotal": 27.98,
+        "total": 27.98,
+        "delivery_address": "3333 University Way, Kelowna",
+        "status": "cancelled",
+        "created_at": "2026-11-28T17:05:00+00:00",
+        "updated_at": "2026-11-28T17:15:00+00:00"
+      },
+      {
+        "id": 7,
+        "customer_id": 2,
+        "cart_id": 8,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 2,
+            "name": "Caesar Salad",
+            "unit_price": 9.49,
+            "quantity": 1,
+            "line_total": 9.49
+          },
+          {
+            "menu_item_id": 1,
+            "name": "Pepperoni Pizza",
+            "unit_price": 16.99,
+            "quantity": 1,
+            "line_total": 16.99
+          }
+        ],
+        "subtotal": 26.48,
+        "total": 26.48,
+        "delivery_address": "3333 University Way, Kelowna",
+        "status": "out_for_delivery",
+        "created_at": "2026-12-01T17:40:00+00:00",
+        "updated_at": "2026-12-01T18:15:00+00:00"
+      },
+      {
+        "id": 8,
+        "customer_id": 2,
+        "cart_id": 9,
+        "restaurant_id": 2,
+        "items": [
+          {
+            "menu_item_id": 5,
+            "name": "Cinnamon Twists",
+            "unit_price": 2.29,
+            "quantity": 3,
+            "line_total": 6.87
+          }
+        ],
+        "subtotal": 6.87,
+        "total": 6.87,
+        "delivery_address": "3333 University Way, Kelowna",
+        "status": "ready",
+        "created_at": "2026-12-01T18:05:00+00:00",
+        "updated_at": "2026-12-01T18:30:00+00:00"
+      },
+      {
+        "id": 9,
+        "customer_id": 2,
+        "cart_id": 10,
+        "restaurant_id": 1,
+        "items": [
+          {
+            "menu_item_id": 3,
+            "name": "Chicken Wings",
+            "unit_price": 13.99,
+            "quantity": 1,
+            "line_total": 13.99
+          }
+        ],
+        "subtotal": 13.99,
+        "total": 13.99,
+        "delivery_address": "3333 University Way, Kelowna",
+        "status": "preparing",
+        "created_at": "2026-12-01T18:20:00+00:00",
+        "updated_at": "2026-12-01T18:35:00+00:00"
+      }
+    ],
+    "restaurants.json": [
+      {
+        "id": 1,
+        "name": "Boston Pizza",
+        "cuisine": "Pizza",
+        "address": "123 Kelowna Road",
+        "rating": 3.3,
+        "is_open": true
+      },
+      {
+        "id": 2,
+        "name": "Taco Bell",
+        "cuisine": "Mexican",
+        "address": "456 Okanagan Drive",
+        "rating": 2.9,
+        "is_open": true
+      },
+      {
+        "id": 3,
+        "name": "Okanagan Sushi",
+        "cuisine": "Japanese",
+        "address": "789 Bernard Avenue",
+        "rating": 4.6,
+        "is_open": false
+      },
+      {
+        "id": 4,
+        "name": "Lakeside Pizzeria",
+        "cuisine": "Pizza",
+        "address": "12 Water Street",
+        "rating": 4.1,
+        "is_open": true
+      }
+    ]
+  }
+}
