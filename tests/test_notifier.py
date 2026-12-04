@@ -142,3 +142,19 @@ def test_null_notifier_does_nothing():
     quiet.driver_assigned(delivery(), ORDER, None)
     quiet.delivery_status_changed(delivery(), ORDER)
     assert json.loads(config.NOTIFICATIONS_FILE.read_text(encoding="utf-8")) == []
+
+
+def test_a_manager_who_orders_is_not_told_twice(notifier):
+    notifier.order_placed({**ORDER, "customer_id": MANAGER_ID})
+    assert sent(notifier) == [(MANAGER_ID, "order_placed", "Your order #12 has been placed.", 12, None)]
+
+
+def test_any_error_while_building_is_logged_not_raised(notifier, monkeypatch, caplog):
+    def broken(*args):
+        raise KeyError("is_active")
+
+    monkeypatch.setattr(CustomerRepository, "get_all", broken)
+    with caplog.at_level(logging.ERROR, logger="app.services.notifier"):
+        notifier.order_placed(ORDER)
+    assert "Could not save notifications" in caplog.text
+    assert sent(notifier) == []

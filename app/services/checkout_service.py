@@ -78,14 +78,18 @@ class CheckoutService:
             # Each cart becomes at most one order. This only finds one if an earlier checkout saved the
             # order but failed before closing the cart, so finish that job instead of ordering twice.
             existing = self.order_repository.get_by_cart_id(cart["id"])
-            if existing is not None:
+            if existing is None:
+                # Save first: if saving fails, the cart is untouched and the customer can simply try again
+                order = self.order_repository.create(self.build_order(customer, cart, menu_items))
                 self.cart_service.mark_checked_out(cart["id"])
-                raise CartAlreadyCheckedOutError(cart["id"], existing["id"])
-
-            # Save first: if saving fails, the cart is untouched and the customer can simply try again
-            order = self.order_repository.create(self.build_order(customer, cart, menu_items))
-            self.cart_service.mark_checked_out(cart["id"])
-        # Only after the order is saved and the locks are released (see app/services/notifier.py)
+            else:
+                self.cart_service.mark_checked_out(cart["id"])
+        # Only after the order is saved and the locks are released (see app/services/notifier.py). The earlier
+        # checkout that saved `existing` failed before notifying, so the recovery notifies for it, exactly once:
+        # the cart is now closed, so this path cannot run again.
+        if existing is not None:
+            self.notifier.order_placed(existing)
+            raise CartAlreadyCheckedOutError(cart["id"], existing["id"])
         self.notifier.order_placed(order)
         return order
 

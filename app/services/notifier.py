@@ -2,13 +2,12 @@
 
 Services call one method per event, after their status change has been saved (outside their
 `transaction(...)`), so a refused or failed change never notifies anyone. Sending is best-effort:
-if the notifications file cannot be read or written, the error is logged and the status change
-still succeeds. The order or delivery itself stays the source of truth.
+if a notification cannot be built or saved, the error is logged and the status change still
+succeeds. The order or delivery itself stays the source of truth.
 
 Services that are built without a notifier get `NullNotifier`, which does nothing.
 """
 
-import json
 import logging
 from datetime import datetime, timezone
 
@@ -153,15 +152,16 @@ class Notifier(NullNotifier):
         # is logged rather than turning that successful request into a 500
         try:
             self.notification_repository.create_many(build())
-        except (OSError, json.JSONDecodeError):
+        except Exception:  # noqa: BLE001 - whatever went wrong, the saved status change must not become a 500
             logger.exception("Could not save notifications")
 
     def _to_managers(self, type_: str, message: str, order: dict) -> list[dict]:
-        # Managers are not linked to restaurants, so every active manager hears about every order
+        # Managers are not linked to restaurants, so every active manager hears about every order. A manager
+        # who placed the order already gets the customer's notification, so is not told twice.
         return [
             self._record(account["id"], type_, message, order)
             for account in self.customer_repository.get_all()
-            if account["role"] == MANAGER and account["is_active"]
+            if account["role"] == MANAGER and account["is_active"] and account["id"] != order["customer_id"]
         ]
 
     @staticmethod

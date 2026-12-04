@@ -140,6 +140,34 @@ def test_the_customer_reads_their_notifications_through_the_api(client):
     assert client.get("/notifications/unread-count", headers=auth(MANAGER)).json() == {"unread": 1}
 
 
+def test_checkout_that_recovers_a_saved_order_notifies_for_it_once(client, monkeypatch):
+    from app.services.cart_service import CartService
+
+    added = client.post("/cart/items", headers=auth(BEN), json={"menu_item_id": 1, "quantity": 1})
+    assert added.status_code == 200
+    original = CartService.mark_checked_out
+    calls = []
+
+    def fail_once(self, cart_id):
+        calls.append(cart_id)
+        if len(calls) == 1:
+            raise OSError("disk full")
+        return original(self, cart_id)
+
+    monkeypatch.setattr(CartService, "mark_checked_out", fail_once)
+    # The order is saved but the cart is not closed: 500, and nobody has been told yet
+    assert client.post("/checkout", headers=auth(BEN)).status_code == 500
+    assert stored() == []
+    # The retry finishes the job (409, the order already exists) and sends the order's notifications once
+    retry = client.post("/checkout", headers=auth(BEN))
+    assert retry.status_code == 409
+    order_id = json.loads(config.ORDERS_FILE.read_text(encoding="utf-8"))[0]["id"]
+    assert sent_since(0) == [(BEN, "order_placed", order_id, None), (MANAGER, "new_order", order_id, None)]
+    # The cart is closed now, so nothing can be sent again
+    assert client.post("/checkout", headers=auth(BEN)).status_code == 400
+    assert len(stored()) == 2
+
+
 # --- Deliveries ---
 
 SECOND_DRIVER = 6

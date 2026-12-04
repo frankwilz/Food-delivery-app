@@ -162,20 +162,20 @@ class Element {
 }
 const el = (tag, props, ...children) => new Element(tag, props, children);
 
-const NOTES = [
+const NOTES = Object.freeze([
   { id: 2, order_id: 12, message: 'Your order #12 is on its way.', created_at: '2026-12-04T12:00:00Z', is_read: false },
   { id: 1, order_id: 12, message: '<img src=x onerror=alert(1)>', created_at: '2026-12-04T11:00:00Z', is_read: true },
-];
+].map(Object.freeze));
 
 function bellSetup(handler = () => NOTES.map(note => ({ ...note }))) {
   let user = { id: 2, role: 'customer' };
-  const calls = [], visited = [];
+  const calls = [], visited = [], refreshes = [];
   const bell = createNotificationBell({
-    el, getUser: () => user, navigate: hash => visited.push(hash),
+    el, getUser: () => user, navigate: hash => visited.push(hash), refreshCount: () => refreshes.push(true),
     request: async (path, options) => { calls.push({ path, options }); return handler(path, options); },
   });
   const [button, panel] = bell.node.children;
-  return { bell, button, panel, calls, visited, setUser(value) { user = value; } };
+  return { bell, button, panel, calls, visited, refreshes, setUser(value) { user = value; } };
 }
 
 test('the bell badge shows the unread count and labels the button', () => {
@@ -216,7 +216,8 @@ test('an empty list says so', async () => {
 });
 
 test('clicking an unread notification marks it read, closes the bell and opens the order', async () => {
-  const { bell, panel, calls, visited } = bellSetup((path, options) => options?.method === 'PATCH' ? {} : NOTES);
+  const { bell, panel, calls, visited } = bellSetup((path, options) => options?.method === 'PATCH' ? {}
+    : NOTES.map(note => ({ ...note })));
   bell.setCount(1);
   await bell.open(); await flush();
   await panel.byClass('notif-item')[0].fire('click');
@@ -283,4 +284,38 @@ test('reset forgets the previous account', async () => {
   assert.equal(bell.isOpen(), false);
   assert.equal(panel.byClass('notif-item').length, 0);
   assert.equal(bell.node.children[0].byClass('notif-count')[0].hidden, true);
+});
+
+
+test('marking read also asks the server for the real count', async () => {
+  const { bell, panel, refreshes } = bellSetup((path, options) => options?.method ? {} : NOTES.map(note => ({ ...note })));
+  bell.setCount(1);
+  await bell.open(); await flush();
+  await panel.byClass('notif-item')[0].fire('click');
+  assert.equal(refreshes.length, 1);
+  bell.setCount(1);
+  await bell.open(); await flush();
+  await panel.byClass('notif-read-all')[0].fire('click');
+  assert.equal(refreshes.length, 2);
+});
+
+test('mark all read that finishes after the account changed leaves the new account alone', async () => {
+  let release;
+  const { bell, panel, setUser } = bellSetup((path, options) => options?.method === 'POST'
+    ? new Promise(resolve => { release = () => resolve({ marked_read: 1 }); }) : NOTES.map(note => ({ ...note })));
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const clicking = panel.byClass('notif-read-all')[0].fire('click'); await flush();
+  setUser({ id: 1, role: 'customer' });
+  bell.setCount(4);
+  release(); await clicking;
+  assert.equal(bell.node.children[0].byClass('notif-count')[0].textContent, '4');
+});
+
+test('a click on a button already removed from the bell still counts as inside it', () => {
+  const { bell } = bellSetup();
+  const detached = el('button', {});
+  assert.equal(bell.containsEvent({ target: detached, composedPath: () => [detached, bell.node] }), true);
+  assert.equal(bell.containsEvent({ target: detached, composedPath: () => [detached] }), false);
+  assert.equal(bell.containsEvent({ target: detached }), false);
 });

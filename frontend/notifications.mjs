@@ -91,9 +91,10 @@ export function createNotificationPoller({
  *
  * Opening it loads the newest notifications. Clicking one marks it read and opens its order (or My
  * deliveries); "Mark all read" clears the badge. Messages are added as text, never as HTML. The
- * unread count comes from `setCount`, which the poller calls.
+ * unread count comes from `setCount`, which the poller calls; after marking read the bell updates it at
+ * once and then asks `refreshCount` (the poller's refresh) for the server's own count.
  */
-export function createNotificationBell({ el, request, getUser, navigate }) {
+export function createNotificationBell({ el, request, getUser, navigate, refreshCount = () => {} }) {
   let count = 0;
   let open = false;
   let loaded = [];
@@ -160,10 +161,14 @@ export function createNotificationBell({ el, request, getUser, navigate }) {
     if (!notification.is_read) {
       try {
         await request(...notificationCalls.markRead(notification.id));
+        if (getUser()?.id !== user?.id) return;
         notification.is_read = true;
         setCount(count - 1);
+        // It may already have been read elsewhere (another tab), so take the server's count too
+        refreshCount();
       } catch (_) { /* Opening the order matters more; the poller corrects the count. */ }
     }
+    if (getUser()?.id !== user?.id) return;
     close();
     navigate(linkFor(notification, user));
   }
@@ -184,13 +189,19 @@ export function createNotificationBell({ el, request, getUser, navigate }) {
 
   button.addEventListener('click', () => (open ? close() : show()));
   readAll.addEventListener('click', async () => {
+    const mine = version;
+    const account = getUser()?.id;
     readAll.disabled = true;
     try {
       await request(...notificationCalls.readAll());
+      // The bell was closed or another account signed in meanwhile: leave the new state alone
+      if (mine !== version || getUser()?.id !== account) return;
       loaded = loaded.map((notification) => ({ ...notification, is_read: true }));
       setCount(0);
       render();
+      refreshCount();
     } catch (error) {
+      if (mine !== version || getUser()?.id !== account) return;
       message.className = 'notif-msg error';
       message.textContent = 'Could not mark them read (' + error.message + ').';
       readAll.disabled = count === 0;
@@ -206,5 +217,9 @@ export function createNotificationBell({ el, request, getUser, navigate }) {
   }
 
   setCount(0);
-  return { node, setCount, open: show, close, reset, isOpen: () => open, contains: (target) => node.contains?.(target) };
+  // Whether a click happened inside the bell. The event's path is used because a clicked button (e.g. Retry)
+  // may already have been removed from the page by the time the click reaches the document.
+  const containsEvent = (event) => (event.composedPath?.() ?? []).includes(node) || Boolean(node.contains?.(event.target));
+
+  return { node, setCount, open: show, close, reset, isOpen: () => open, containsEvent };
 }

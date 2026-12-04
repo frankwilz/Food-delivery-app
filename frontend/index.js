@@ -298,12 +298,13 @@ const shopping = createShopping({ app, el, request, money, getUser: () => client
 // The bell lives in the header; the poller keeps its unread badge current while someone is signed in
 const notificationBell = createNotificationBell({ el, request, getUser: () => client.snapshot().user,
   // Re-render even when the notification points at the page already open
-  navigate: (hash) => { if (location.hash === hash) route(); else location.hash = hash; } });
+  navigate: (hash) => { if (location.hash === hash) route(); else location.hash = hash; },
+  refreshCount: () => notificationPoller.refresh() });
 const notificationPoller = createNotificationPoller({ request, getUser: () => client.snapshot().user,
   onCount: notificationBell.setCount, isHidden: () => document.hidden });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) notificationPoller.refresh(); });
 document.addEventListener("click", (e) => {
-  if (notificationBell.isOpen() && !notificationBell.contains(e.target)) notificationBell.close();
+  if (notificationBell.isOpen() && !notificationBell.containsEvent(e)) notificationBell.close();
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && notificationBell.isOpen()) notificationBell.close(); });
 function route() {
