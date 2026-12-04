@@ -134,8 +134,9 @@ def get_delivery_service(
     deliveries: DeliveryRepository = Depends(get_delivery_repository),
     orders: OrderRepository = Depends(get_order_repository),
     customers: CustomerRepository = Depends(get_customer_repository),
+    notifier: Notifier = Depends(get_notifier),
 ) -> DeliveryService:
-    return DeliveryService(deliveries, orders, customers)
+    return DeliveryService(deliveries, orders, customers, notifier)
 
 
 def get_report_service(

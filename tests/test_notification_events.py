@@ -138,3 +138,165 @@ def test_the_customer_reads_their_notifications_through_the_api(client):
     body = client.get("/notifications", headers=auth(BEN)).json()
     assert [n["type"] for n in body] == ["order_preparing", "order_placed"]
     assert client.get("/notifications/unread-count", headers=auth(MANAGER)).json() == {"unread": 1}
+
+
+# --- Deliveries ---
+
+SECOND_DRIVER = 6
+
+
+def ready_order(client) -> int:
+    order_id = place_order(client)
+    move(client, order_id, "preparing")
+    move(client, order_id, "ready")
+    return order_id
+
+
+def create_delivery(client, order_id: int, driver_id: int | None = DRIVER) -> int:
+    body = {"driver_id": driver_id} if driver_id is not None else {}
+    response = client.post(f"/orders/{order_id}/delivery", headers=auth(MANAGER), json=body)
+    assert response.status_code == 201, response.json()
+    return response.json()["id"]
+
+
+def delivery_status(client, delivery_id: int, status: str, account: int = DRIVER):
+    response = client.patch(f"/deliveries/{delivery_id}/status", headers=auth(account), json={"status": status})
+    assert response.status_code == 200, response.json()
+
+
+def add_second_driver():
+    customers = json.loads(config.CUSTOMERS_FILE.read_text(encoding="utf-8"))
+    customers.append({**customers[DRIVER - 1], "id": SECOND_DRIVER, "name": "Fay Driver",
+                      "email": "fay.driver@example.com"})
+    config.CUSTOMERS_FILE.write_text(json.dumps(customers), encoding="utf-8")
+
+
+def test_delivery_created_with_a_driver_notifies_the_customer_and_the_driver(client):
+    order_id = ready_order(client)
+    before = len(stored())
+    delivery_id = create_delivery(client, order_id)
+    assert sent_since(before) == [
+        (BEN, "driver_assigned", order_id, delivery_id),
+        (DRIVER, "delivery_assigned", order_id, delivery_id),
+    ]
+    assert stored()[before]["message"] == f"Eli Nguyen will deliver your order #{order_id}."
+
+
+def test_delivery_created_without_a_driver_notifies_no_one(client):
+    order_id = ready_order(client)
+    before = len(stored())
+    create_delivery(client, order_id, driver_id=None)
+    assert sent_since(before) == []
+
+
+def test_assigning_a_driver_to_a_pending_delivery(client):
+    order_id = ready_order(client)
+    delivery_id = create_delivery(client, order_id, driver_id=None)
+    before = len(stored())
+    response = client.patch(f"/deliveries/{delivery_id}/driver", headers=auth(MANAGER), json={"driver_id": DRIVER})
+    assert response.status_code == 200, response.json()
+    assert sent_since(before) == [
+        (BEN, "driver_assigned", order_id, delivery_id),
+        (DRIVER, "delivery_assigned", order_id, delivery_id),
+    ]
+
+
+def test_changing_the_driver_also_notifies_the_previous_driver(client):
+    add_second_driver()
+    order_id = ready_order(client)
+    delivery_id = create_delivery(client, order_id)
+    before = len(stored())
+    response = client.patch(f"/deliveries/{delivery_id}/driver", headers=auth(MANAGER),
+                            json={"driver_id": SECOND_DRIVER})
+    assert response.status_code == 200, response.json()
+    assert sent_since(before) == [
+        (BEN, "driver_assigned", order_id, delivery_id),
+        (SECOND_DRIVER, "delivery_assigned", order_id, delivery_id),
+        (DRIVER, "delivery_reassigned", order_id, delivery_id),
+    ]
+
+
+def test_assigning_the_same_driver_again_notifies_no_one(client):
+    order_id = ready_order(client)
+    delivery_id = create_delivery(client, order_id)
+    before = len(stored())
+    response = client.patch(f"/deliveries/{delivery_id}/driver", headers=auth(MANAGER), json={"driver_id": DRIVER})
+    assert response.status_code == 200
+    assert sent_since(before) == []
+
+
+def test_pickup_and_delivery_notify_the_customer(client):
+    order_id = ready_order(client)
+    delivery_id = create_delivery(client, order_id)
+    before = len(stored())
+    delivery_status(client, delivery_id, "picked_up")
+    assert sent_since(before) == [(BEN, "order_out_for_delivery", order_id, delivery_id)]
+    delivery_status(client, delivery_id, "delivered")
+    assert sent_since(before + 1) == [(BEN, "order_delivered", order_id, delivery_id)]
+    body = client.get("/notifications", headers=auth(BEN)).json()
+    assert [n["type"] for n in body][:2] == ["order_delivered", "order_out_for_delivery"]
+
+
+def test_cancelled_delivery_notifies_its_driver(client):
+    order_id = ready_order(client)
+    delivery_id = create_delivery(client, order_id)
+    before = len(stored())
+    delivery_status(client, delivery_id, "cancelled", account=MANAGER)
+    assert sent_since(before) == [(DRIVER, "delivery_cancelled", order_id, delivery_id)]
+
+
+def test_cancelled_pending_delivery_notifies_no_one(client):
+    order_id = ready_order(client)
+    delivery_id = create_delivery(client, order_id, driver_id=None)
+    before = len(stored())
+    delivery_status(client, delivery_id, "cancelled", account=MANAGER)
+    assert sent_since(before) == []
+
+
+@pytest.mark.parametrize("refused", [
+    "order not ready", "second active delivery", "not a driver", "driver cancels", "customer moves",
+    "skips pickup", "another driver's delivery", "unknown delivery", "driver change after pickup",
+])
+def test_refused_delivery_changes_create_no_notification(client, refused):
+    add_second_driver()
+    order_id = ready_order(client)
+    delivery_id = create_delivery(client, order_id)
+    placed_id = place_order(client, customer=ANA)
+    if refused == "driver change after pickup":
+        delivery_status(client, delivery_id, "picked_up")
+    before = config.NOTIFICATIONS_FILE.read_bytes()
+    status = lambda who, value: client.patch(f"/deliveries/{delivery_id}/status", headers=auth(who),
+                                             json={"status": value})
+    response = {
+        "order not ready": lambda: client.post(f"/orders/{placed_id}/delivery", headers=auth(MANAGER), json={}),
+        "second active delivery": lambda: client.post(f"/orders/{order_id}/delivery", headers=auth(MANAGER),
+                                                      json={}),
+        "not a driver": lambda: client.patch(f"/deliveries/{delivery_id}/driver", headers=auth(MANAGER),
+                                             json={"driver_id": BEN}),
+        "driver cancels": lambda: status(DRIVER, "cancelled"),
+        "customer moves": lambda: status(BEN, "picked_up"),
+        "skips pickup": lambda: status(DRIVER, "delivered"),
+        "another driver's delivery": lambda: status(SECOND_DRIVER, "picked_up"),
+        "unknown delivery": lambda: client.patch("/deliveries/999/status", headers=auth(MANAGER),
+                                                 json={"status": "cancelled"}),
+        "driver change after pickup": lambda: client.patch(f"/deliveries/{delivery_id}/driver",
+                                                           headers=auth(MANAGER), json={"driver_id": SECOND_DRIVER}),
+    }[refused]()
+    assert response.status_code in (403, 404, 409), response.json()
+    assert config.NOTIFICATIONS_FILE.read_bytes() == before
+
+
+def test_delivery_save_error_rolls_back_and_notifies_no_one(client, monkeypatch):
+    from app.repositories.delivery_repository import DeliveryRepository
+
+    order_id = ready_order(client)
+    delivery_id = create_delivery(client, order_id)
+    before = config.NOTIFICATIONS_FILE.read_bytes()
+
+    def fail(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(DeliveryRepository, "save", fail)
+    response = client.patch(f"/deliveries/{delivery_id}/status", headers=auth(DRIVER), json={"status": "picked_up"})
+    assert response.status_code == 500
+    assert config.NOTIFICATIONS_FILE.read_bytes() == before

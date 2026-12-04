@@ -10,6 +10,7 @@ from app.schemas.customer import DRIVER, MANAGER
 from app.schemas.delivery import ASSIGNED, CANCELLED, DELIVERED, PENDING, PICKED_UP
 from app.schemas.order import DELIVERED as ORDER_DELIVERED
 from app.schemas.order import OUT_FOR_DELIVERY, READY
+from app.services.notifier import NullNotifier
 from app.services.order_service import OrderNotFoundError, check_transition, newest_first
 
 logger = logging.getLogger(__name__)
@@ -142,10 +143,12 @@ class DeliveryService:
         delivery_repository: DeliveryRepository,
         order_repository: OrderRepository,
         customer_repository: CustomerRepository,
+        notifier: NullNotifier | None = None,
     ):
         self.delivery_repository = delivery_repository
         self.order_repository = order_repository
         self.customer_repository = customer_repository
+        self.notifier = notifier or NullNotifier()
 
     def get(self, delivery_id: int) -> dict:
         delivery = self.delivery_repository.get_by_id(delivery_id)
@@ -181,7 +184,7 @@ class DeliveryService:
             if driver_id is not None:
                 self.get_driver(driver_id)
             timestamp = now()
-            return self.delivery_repository.create(
+            delivery = self.delivery_repository.create(
                 {
                     "order_id": order_id,
                     "driver_id": driver_id,
@@ -190,6 +193,9 @@ class DeliveryService:
                     "updated_at": timestamp,
                 }
             )
+        # Only after the save, outside the locks (see app/services/notifier.py). No driver: nobody to tell yet.
+        self.notifier.driver_assigned(delivery, order, previous_driver_id=None)
+        return delivery
 
     def assign_driver(self, delivery_id: int, driver_id: int) -> dict:
         """Set the driver of a `pending` delivery (it becomes `assigned`), or change the driver of an
@@ -205,9 +211,12 @@ class DeliveryService:
             self.get_driver(driver_id)
             if delivery["status"] == PENDING:
                 check_delivery_transition(PENDING, ASSIGNED)
-            return self.delivery_repository.update(
+            updated = self.delivery_repository.update(
                 delivery_id, {"driver_id": driver_id, "status": ASSIGNED, "updated_at": now()}
             )
+        # Tells the customer and the new driver, and the previous driver if there was a different one
+        self.notifier.driver_assigned(updated, order, previous_driver_id=delivery["driver_id"])
+        return updated
 
     def list_all(self, status: str | None = None) -> list[dict]:
         """Every delivery, newest first, optionally only those in one status (manager)."""
@@ -299,7 +308,7 @@ class DeliveryService:
             if move_order:
                 self.order_repository.update_status(order["id"], order_status, timestamp)
             try:
-                return self.delivery_repository.update(delivery_id, {"status": new_status, "updated_at": timestamp})
+                updated = self.delivery_repository.update(delivery_id, {"status": new_status, "updated_at": timestamp})
             except OSError:
                 if orders_before is not None:
                     try:
@@ -308,6 +317,9 @@ class DeliveryService:
                         # Keep the original error. The incomplete-move guard permits only recovery.
                         logger.exception("Could not roll back order %s after a delivery save error", order["id"])
                 raise
+        # Only once both saves succeeded, outside the locks (see app/services/notifier.py)
+        self.notifier.delivery_status_changed(updated, order)
+        return updated
 
     def complete(self, account: dict, delivery_id: int) -> dict:
         """Mark a picked-up delivery `delivered`, which also sets its order to `delivered`."""
