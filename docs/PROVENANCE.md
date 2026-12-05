@@ -187,3 +187,31 @@ merges, a new image build and release verification before being included in a su
 - The checklist on [issue #57](https://github.com/frankwilz/Food-delivery-app/issues/57) marks demo practice and Canvas submission complete. This records the issue's state; no submission receipt or team rehearsal was independently inspected here.
 - The remaining milestone-documentation PR still needs **at least two eligible teammate approvals**, addressed feedback, green checks and merge. Frank, Abdul and Tayo's peer-feedback/revision links remain **PENDING**; Zay's verified #74 → merged #101 pair is recorded in the receipt.
 - `m2-integrated-system` and its full final SHA remain **PENDING**. Create the tag after the documentation merge and final verification, then confirm/update Canvas to reference that exact final tag/SHA. #57 is not technically closed by this review draft.
+
+
+## M3 release refresh after the additional features
+
+This update follows merged food reviews (#174, #176, #177, #178), Zay's favourites/reorder (#175)
+and Abdul's notifications (#179). Frank's later fixes and conflict resolutions remain identified by
+their authored commits rather than being attributed to the original feature author.
+
+- **Frank Williams - AI-GENERATED (OpenAI Codex):** stale favourites response correction and regression
+  tests (`e3569a2`), cross-feature conflict resolutions (`387067b`, `c99f36c`), the release-guide refresh
+  and submission draft. The demo-data bundle is mechanically exported from committed JSON seeds.
+- **Feature attribution:** Frank requested the food-review extension; Zay authored favourites/reorder;
+  Abdul authored notifications. Abdul's AI-use declaration for notifications has not been supplied in
+  this record; this update does not guess a tool or how the feature was produced.
+- **Verified integrated code:** merged baseline `a02a5fd` passed 1,380 Python and 145 frontend tests
+  locally, with committed data unchanged. The combined browser check on isolated demo data covered
+  food review submission/reload, favourites, reorder/checkout, new-order notifications, mark-all-read
+  and mobile layout. GitHub checks passed on the feature integration commit.
+- **Package evidence:** the refreshed candidate's manifest identifies the actual image-build commit,
+  platform, runtime versions, image IDs and archive checksums. Its builder rehearsal records actual
+  exported-archive checks. These are builder-side checks, not independent release acceptance.
+- **Agreed contribution split, reported by Frank:** Abdul 30%, Frank 30%, Zay 30%, Tayo 10% (100% total).
+- **Still pending:** a teammate who did not build the images performs #142's clean-machine check,
+  acceptance for #143, the final `m3-release` designation and Canvas submission under #145. The
+  candidate is preliminary while those checks and this documentation's teammate reviews are pending.
+
+Older verification sections above describe their historical baselines; the `m3-candidate-458c895`
+archives remain an earlier package and do not include the added customer features.

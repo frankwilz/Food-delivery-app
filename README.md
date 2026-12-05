@@ -2,13 +2,15 @@
 
 [![Tests](https://github.com/frankwilz/Food-delivery-app/actions/workflows/tests.yml/badge.svg)](https://github.com/frankwilz/Food-delivery-app/actions/workflows/tests.yml)
 
-Food Delivery App is a team project. Milestone 3 adds order progression/cancellation, driver assignments and delivery tracking, role authorization and manager reports to the customer browsing/cart/checkout workflow. Requests follow route → service → repository → JSON, with Pydantic models and automated CI checks. The [M3 deployment and demo guide](docs/milestone3/README.md) explains the Docker package, demo accounts, all five scenarios and the pending independent release check. The [M2 summary](docs/milestones/M2.md) and [M2 decision receipt](docs/decision-receipt-m2.md) preserve the earlier integration evidence.
+Food Delivery App is a team project. Milestone 3 adds order progression/cancellation, driver assignments and delivery tracking, role authorization, manager reports, verified food reviews, favourite restaurants, reorder and in-app notifications to the customer browsing/cart/checkout workflow. Requests follow route → service → repository → JSON, with Pydantic models and automated CI checks. The [M3 deployment and demo guide](docs/milestone3/README.md) explains the Docker package, demo accounts, all five scenarios and the pending independent release check. The [M2 summary](docs/milestones/M2.md) and [M2 decision receipt](docs/decision-receipt-m2.md) preserve the earlier integration evidence.
 
 The current website has a **lime-green food-photo homepage**, restaurant search, illustrated restaurant/menu cards and customer ordering. Follow [Run the Frontend](#run-the-frontend) to prepare a fresh expanded demo catalog with **104 restaurants and 305 menu items**, including 300 fictional demo items for the imported restaurants.
 
 **Team name:** Abdul & Friends
 
-**Project board:** https://github.com/users/frankwilz/projects/2
+**M3 Project board:** https://github.com/users/frankwilz/projects/4
+
+**Updated M3 candidate:** [download the current image package](https://github.com/frankwilz/Food-delivery-app/releases/tag/m3-candidate-20261204). Independent clean-machine acceptance is pending; this is not the final assessed release. Earlier boards: [M1](https://github.com/users/frankwilz/projects/2), [M2](https://github.com/users/frankwilz/projects/3).
 
 ## Requirements
 
