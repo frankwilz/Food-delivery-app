@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "seed_source_commit": "bc396e7c17be16f4accfd99881eaf08ea9b0e297",
+  "seed_source_commit": "a02a5fd72e6d02125fea20197cb642e558f9b0b5",
   "files": {
     "carts.json": [
       {
@@ -285,6 +285,7 @@
         "is_active": true
       }
     ],
+    "notifications.json": [],
     "orders.json": [
       {
         "id": 1,
