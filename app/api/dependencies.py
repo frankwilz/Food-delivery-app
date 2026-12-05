@@ -18,6 +18,7 @@ from app.repositories.cart_repository import CartRepository
 from app.repositories.customer_repository import CustomerRepository
 from app.repositories.delivery_repository import DeliveryRepository
 from app.repositories.menu_item_repository import MenuItemRepository
+from app.repositories.notification_repository import NotificationRepository
 from app.repositories.order_repository import OrderRepository
 from app.repositories.restaurant_repository import RestaurantRepository
 from app.repositories.review_repository import ReviewRepository
@@ -34,6 +35,8 @@ from app.services.customer_service import CustomerService
 from app.services.delivery_service import DeliveryService
 from app.services.favourite_service import FavouriteService
 from app.services.menu_service import MenuService
+from app.services.notification_service import NotificationService
+from app.services.notifier import Notifier
 from app.services.order_service import OrderService
 from app.services.reorder_service import ReorderService
 from app.services.report_service import ReportService
@@ -67,7 +70,24 @@ def get_delivery_repository() -> DeliveryRepository:
     return DeliveryRepository(config.DELIVERIES_FILE)
 
 
+def get_notification_repository() -> NotificationRepository:
+    return NotificationRepository(config.NOTIFICATIONS_FILE)
+
+
 # --- Services: built from the repositories and services they need ---
+
+
+def get_notifier(
+    notifications: NotificationRepository = Depends(get_notification_repository),
+    customers: CustomerRepository = Depends(get_customer_repository),
+) -> Notifier:
+    return Notifier(notifications, customers)
+
+
+def get_notification_service(
+    notifications: NotificationRepository = Depends(get_notification_repository),
+) -> NotificationService:
+    return NotificationService(notifications)
 
 
 def get_customer_service(repository: CustomerRepository = Depends(get_customer_repository)) -> CustomerService:
@@ -107,12 +127,16 @@ def get_checkout_service(
     cart_service: CartService = Depends(get_cart_service),
     menu_service: MenuService = Depends(get_menu_service),
     orders: OrderRepository = Depends(get_order_repository),
+    notifier: Notifier = Depends(get_notifier),
 ) -> CheckoutService:
-    return CheckoutService(customer_service, carts, restaurants, cart_service, menu_service, orders)
+    return CheckoutService(customer_service, carts, restaurants, cart_service, menu_service, orders, notifier)
 
 
-def get_order_service(orders: OrderRepository = Depends(get_order_repository)) -> OrderService:
-    return OrderService(orders)
+def get_order_service(
+    orders: OrderRepository = Depends(get_order_repository),
+    notifier: Notifier = Depends(get_notifier),
+) -> OrderService:
+    return OrderService(orders, notifier)
 
 
 def get_reorder_service(
@@ -128,8 +152,9 @@ def get_delivery_service(
     deliveries: DeliveryRepository = Depends(get_delivery_repository),
     orders: OrderRepository = Depends(get_order_repository),
     customers: CustomerRepository = Depends(get_customer_repository),
+    notifier: Notifier = Depends(get_notifier),
 ) -> DeliveryService:
-    return DeliveryService(deliveries, orders, customers)
+    return DeliveryService(deliveries, orders, customers, notifier)
 
 
 def get_report_service(

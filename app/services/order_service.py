@@ -13,6 +13,7 @@ from app.schemas.order import (
     PREPARING,
     READY,
 )
+from app.services.notifier import NullNotifier
 
 # The one table of allowed status changes: each status maps to the statuses it may move to next.
 # Every status change goes through `check_transition`, so no other code decides what is allowed.
@@ -90,8 +91,9 @@ class OrderService:
     checkout snapshot is never rewritten. Every change goes through `check_transition`.
     """
 
-    def __init__(self, order_repository: OrderRepository):
+    def __init__(self, order_repository: OrderRepository, notifier: NullNotifier | None = None):
         self.order_repository = order_repository
+        self.notifier = notifier or NullNotifier()
 
     def list_for_customer(self, customer_id: int) -> list[dict]:
         """The customer's orders, newest first."""
@@ -133,7 +135,10 @@ class OrderService:
         with transaction(self.order_repository):
             order = self.get(order_id)
             check_transition(order["status"], new_status)
-            return self.order_repository.update_status(order_id, new_status, now())
+            order = self.order_repository.update_status(order_id, new_status, now())
+        # Only a saved change notifies, after the lock is released (see app/services/notifier.py)
+        self.notifier.order_status_changed(order)
+        return order
 
     def cancel(self, account: dict, order_id: int) -> dict:
         """Cancel an order (6.3). A customer can cancel their own order while it is `placed`; a manager
@@ -144,4 +149,6 @@ class OrderService:
             if account["role"] != MANAGER and order["status"] != PLACED:
                 raise CustomerCannotCancelError(order)
             check_transition(order["status"], CANCELLED)
-            return self.order_repository.update_status(order_id, CANCELLED, now())
+            order = self.order_repository.update_status(order_id, CANCELLED, now())
+        self.notifier.order_cancelled(order, by_role=account["role"])
+        return order

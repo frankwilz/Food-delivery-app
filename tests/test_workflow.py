@@ -19,7 +19,9 @@ DATA = BASE_DIR / "data"
 def test_representative_data_has_valid_relationships_and_totals():
     data = load_and_check(DATA)
     for name, records in data.items():
-        assert records, f"{name}.json has no representative records"
+        # Notifications are created by status changes, so the seed starts with none
+        if name != "notifications":
+            assert records, f"{name}.json has no representative records"
 
 
 @pytest.fixture

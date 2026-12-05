@@ -15,6 +15,7 @@ CARTS_FILE = DATA_DIR / "carts.json"
 ORDERS_FILE = DATA_DIR / "orders.json"
 DELIVERIES_FILE = DATA_DIR / "deliveries.json"
 REVIEWS_FILE = DATA_DIR / "reviews.json"
+NOTIFICATIONS_FILE = DATA_DIR / "notifications.json"
 
 # Key used to sign login tokens. Set the SECRET_KEY environment variable to keep tokens valid
 # across restarts. It is never hard-coded: without the variable a random key is generated at
