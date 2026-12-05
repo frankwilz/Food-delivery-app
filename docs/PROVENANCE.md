@@ -199,8 +199,7 @@ their authored commits rather than being attributed to the original feature auth
   tests (`e3569a2`), cross-feature conflict resolutions (`387067b`, `c99f36c`), the release-guide refresh
   and submission draft. The demo-data bundle is mechanically exported from committed JSON seeds.
 - **Feature attribution:** Frank requested the food-review extension; Zay authored favourites/reorder;
-  Abdul authored notifications. Abdul's AI-use declaration for notifications has not been supplied in
-  this record; this update does not guess a tool or how the feature was produced.
+  Abdul authored notifications; Claude Code (Anthropic) was also used to work on them.
 - **Verified integrated code:** merged baseline `a02a5fd` passed 1,380 Python and 145 frontend tests
   locally, with committed data unchanged. The combined browser check on isolated demo data covered
   food review submission/reload, favourites, reorder/checkout, new-order notifications, mark-all-read
