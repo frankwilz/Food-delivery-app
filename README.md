@@ -199,6 +199,9 @@ The page must be served on port `5500`, either from `localhost` or `127.0.0.1`. 
 12. **Delivery progress for customers (7.5):** once an order is `ready` or later, its detail page shows a **Delivery** section with the steps *Waiting for a driver → Driver assigned → Picked up → Delivered* and the current one highlighted (`GET /orders/{order_id}/delivery`). A `ready` order without a delivery yet says one will be arranged shortly.
 13. **Notifications:** signed in, a bell appears in the header with a red badge counting unread notifications. As Ben, check out: the bell shows 1. As Dev, the bell shows the new order; move it to `preparing` and `ready` and assign Eli. As Eli, the bell shows the new delivery, and clicking it opens **My deliveries**. As Ben, the bell lists every step, newest first; clicking one opens that order and **Mark all read** clears the badge. Signing out removes the bell and stops polling.
 
+13. **Favourites:** signed in, open a restaurant and click **♡ Save to favourites**; it turns into a dark **♥ Saved to favourites** (click again to remove). On the home page a **♥ Favourites** chip appears first in the cuisine row and shows only your saved restaurants, and saved restaurant cards carry a small **♥ Saved** tag. Each account has its own list; signed out, neither the chip nor the button is shown.
+14. **Order again:** open one of your orders (**My orders** → an order) and click **Order again**. If every item can still be ordered, you go straight to the **Cart**, priced at today's prices. If some items are unavailable now, the page names them and offers **Go to cart**. A cart that already holds another restaurant's items shows the API's `409` message (clear the cart first). The button is only on your own orders.
+
 **Full delivery demo in the browser (7.5):** as Dev, open **Order queue** → filter **Ready** → order #8 shows delivery #5 *Waiting for a driver*: pick **Eli Nguyen** and click **Assign driver**. Sign out, sign in as Eli, open **My deliveries** → **Mark picked up** → **Mark delivered**. Sign in as Ben (`ben.carter@example.com`): **My orders** shows order #8 as *Delivered*, and its page shows every delivery step done. As Dev again, **Reports** now counts the order in revenue.
 
 Only the token is retained in `sessionStorage`, keyed by API address; profiles are fetched from `/customers/me`. Passwords are not persisted. The backend enforces ownership and roles on every protected request. Use a temporary `DATA_DIR` for browser demos as shown below.
@@ -260,6 +263,9 @@ Source record: dataset version **1**, published April 29, 2022, inspected Novemb
 | `GET` | `/customers/me` | Returns the signed-in customer (200; 401 missing, invalid or expired token; 403 deactivated). Requires `Authorization: Bearer <token>`. |
 | `PATCH` | `/customers/me` | Changes the signed-in customer's `name`, `email` and/or `delivery_address` (200; 400 empty body; 401; 403 deactivated; 409 duplicate email, case-insensitive; 422 invalid value, `null`, or a field that can't be changed here such as `id`, `role`, `is_active` or `password`). |
 | `POST` | `/customers/me/deactivate` | Deactivates the signed-in customer's account and returns it with `is_active: false` (200; 401; 403 already deactivated). The record is kept, so the email stays taken. |
+| `GET` | `/customers/me/favourites` | The signed-in account's favourite restaurants, most recently saved first, as they are now (200; 401; 403 deactivated). See [Favourites and Order Again](#favourites-and-order-again). |
+| `PUT` | `/customers/me/favourites/{restaurant_id}` | Saves a restaurant as a favourite and returns the list; saving it again changes nothing; a closed restaurant can be saved (200; 401; 403; 404 no such restaurant; 422 invalid id). |
+| `DELETE` | `/customers/me/favourites/{restaurant_id}` | Removes a favourite and returns the list; removing one that is not saved changes nothing (200; 401; 403; 422). |
 | `POST` | `/auth/login` | Checks an email and password and returns a signed token (200; 401 wrong email or password; 403 deactivated account with the correct password; 422 invalid body). |
 | `GET` | `/cart` | Returns or creates the signed-in customer's active cart, priced from the current menu. |
 | `POST` | `/cart/items` | Adds a menu item and quantity to the signed-in customer's cart. |
@@ -272,6 +278,7 @@ Source record: dataset version **1**, published April 29, 2022, inspected Novemb
 | `GET` | `/orders/{order_id}` | Returns an owned order; missing and other customers' orders both return 404. A manager can read any order. |
 | `PATCH` | `/orders/{order_id}/status` | **Manager only.** Moves an order `placed` → `preparing` → `ready` (200; 401; 403 customer, driver or deactivated; 404 no such order; 409 move not allowed; 422 any other status). See [Order Lifecycle](#order-lifecycle). |
 | `POST` | `/orders/{order_id}/cancel` | A customer cancels their own `placed` order; a manager cancels any `placed` or `preparing` order (200; 401; 403 driver or deactivated; 404 no such order, or another customer's; 409 too late to cancel). |
+| `POST` | `/orders/{order_id}/reorder` | "Order again": adds one of your past orders' items to your cart at today's prices and returns `{cart, added, skipped}`; the past order is not changed (200; 400 a quantity would exceed 99; 401; 403; 404 not your order; 409 cart holds another restaurant's items, restaurant closed, or nothing can be ordered now). |
 | `GET` | `/reports/revenue-by-restaurant` | **Manager only.** Revenue per restaurant from delivered orders, as 2-dp strings (200; 401; 403 customer, driver or deactivated). See [Reports](#reports). |
 | `GET` | `/reports/top-items` | **Manager only.** Total quantity per menu item, cancelled orders excluded (200; 401; 403). |
 | `GET` | `/reports/orders-by-status` | **Manager only.** Order count for every status, zeros included (200; 401; 403). |
@@ -493,6 +500,9 @@ A protected route answers `401` without a valid token, and `403` for a deactivat
 | `GET` | `/customers/me` | Any signed-in account | Own account only. |
 | `PATCH` | `/customers/me` | Any signed-in account | Own account only; `role` cannot be changed. |
 | `POST` | `/customers/me/deactivate` | Any signed-in account | Own account only. |
+| `GET` | `/customers/me/favourites` | Any signed-in account | Own favourites only. |
+| `PUT` | `/customers/me/favourites/{restaurant_id}` | Any signed-in account | Own favourites only. |
+| `DELETE` | `/customers/me/favourites/{restaurant_id}` | Any signed-in account | Own favourites only. |
 | `POST` | `/auth/login` | Anyone | A deactivated account gets `403` with the correct password. |
 | `GET` | `/cart` | Any signed-in account | Own cart only. |
 | `DELETE` | `/cart` | Any signed-in account | Own cart only. |
@@ -505,6 +515,7 @@ A protected route answers `401` without a valid token, and `403` for a deactivat
 | `GET` | `/orders/{order_id}` | Any signed-in account | Own orders only (another customer's order is `404`); a manager can read any order (6.4). |
 | `PATCH` | `/orders/{order_id}/status` | Manager | Only `preparing` or `ready`, along the transition table (6.2). |
 | `POST` | `/orders/{order_id}/cancel` | Customer or manager | A customer only their own order while `placed`; a manager while `placed` or `preparing`; drivers `403` (6.3). |
+| `POST` | `/orders/{order_id}/reorder` | Any signed-in account | Own orders only, into the caller's own cart; another account's order is `404`, also for a manager. |
 | `POST` | `/orders/{order_id}/delivery` | Manager | Only for a `ready` order with no active delivery (7.2). |
 | `GET` | `/orders/{order_id}/delivery` | Any signed-in account | Own orders only; a manager any order. |
 | `GET` | `/deliveries` | Manager | Every delivery, optional `?status=` filter. |
@@ -624,9 +635,28 @@ Cross-subsystem rules are enforced by backend services, request schemas and shar
 | A delivery is only created for a `ready` order, and an order has at most one active delivery | `DeliveryService.create_for_order` checks and creates under the deliveries and orders locks; a cancelled delivery can be followed by a new one | `tests/test_delivery_service.py::test_order_must_be_ready`, `tests/test_delivery_service.py::test_second_active_delivery_for_the_same_order_is_rejected`, `tests/test_delivery_service.py::test_two_managers_creating_at_once_make_one_delivery` |
 | A delivery and its order never disagree after a successful status change | `DeliveryService.update_status` checks both transition tables, then saves the order and the delivery under one `transaction`; a failed second save is finished by a retry (see [Delivery Lifecycle](#delivery-lifecycle)) | `tests/test_delivery_progress.py::test_the_whole_delivery_from_ready_to_delivered_stays_in_step`, `tests/test_delivery_progress.py::test_an_order_that_cannot_move_stops_the_delivery_too`, `tests/test_delivery_progress.py::test_delivery_save_failure_rolls_back_the_order_and_retry_succeeds` |
 | Notifications are only created for status changes that succeed | `Notifier` (`app/services/notifier.py`) is called by `CheckoutService`, `OrderService` and `DeliveryService` only after their `transaction(...)` has saved the change; a refused or failed change never reaches it, and a notification storage error is logged without failing the change | `tests/test_notification_events.py::test_refused_order_changes_create_no_notification`, `tests/test_notification_events.py::test_refused_delivery_changes_create_no_notification`, `tests/test_notification_events.py::test_delivery_save_error_rolls_back_and_notifies_no_one`, `tests/test_notification_events.py::test_notification_storage_error_does_not_fail_the_status_change` |
+| Favourites only hold restaurants that exist, and each account sees only its own | `FavouriteService.add` checks the restaurant (`404`) and saves under the customers lock; the routes only use the signed-in account's id | `tests/test_favourites.py::test_an_unknown_restaurant_is_404_and_nothing_is_written`, `tests/test_favourites.py::test_each_account_only_sees_its_own_favourites`, `tests/test_favourites.py::test_saves_at_the_same_time_are_all_kept` |
+| Order again never changes the past order and follows the cart's rules | `ReorderService.reorder` only reads the order, checks each item with `MenuService.get_orderable_item` and adds them with `CartService.add_lines` (all or nothing, one restaurant, quantity limit); the cart is priced from the current menu | `tests/test_reorder.py::test_the_past_order_is_never_changed`, `tests/test_reorder.py::test_the_cart_uses_todays_prices_not_the_old_ones`, `tests/test_reorder.py::test_items_that_can_no_longer_be_ordered_are_skipped_with_a_reason`, `tests/test_reorder.py::test_a_cart_with_another_restaurants_items_is_409_and_unchanged` |
 | Only an active driver can be assigned to a delivery | `DeliveryService.get_driver`, used by `create_for_order` and `assign_driver`: the account must exist (`404`), have the `driver` role and be active (`409`) | `tests/test_delivery_service.py::test_a_non_driver_cannot_be_assigned`, `tests/test_delivery_service.py::test_a_deactivated_driver_cannot_be_assigned`, `tests/test_delivery_service.py::test_an_unknown_driver_is_404` |
 
 **Gap found and fixed (5.3):** the one-restaurant rule was only checked when an item was added. If `carts.json` was changed outside the API, checkout would accept a cart that mixed restaurants and save an order with another restaurant's item. `CheckoutService.prepare` now rechecks every item's restaurant with the same `DifferentRestaurantError` and refuses with `409`.
+
+## Favourites and Order Again
+
+Two conveniences for customers, built on the existing cart and order rules.
+
+**Favourites** (`GET`/`PUT`/`DELETE /customers/me/favourites`): an account saves restaurants it likes and sees them on the home page.
+
+- **Storage:** the restaurant ids are kept on the account's own record in `customers.json`, as `favourite_restaurant_ids` (newest first). Accounts saved before this existed have no such field, which means no favourites, so no data file or Docker volume needs to change. `GET /customers/me` does not return the field.
+- **Always current:** only ids are stored, so a favourite shows the restaurant as it is now (renamed, closed or reopened).
+- **Safe to repeat:** `PUT` and `DELETE` are idempotent; saving twice or removing one that is not saved changes nothing. Saving checks and writes under the customers lock, so two saves at once are both kept.
+
+**Order again** (`POST /orders/{order_id}/reorder`): puts the items of one of your past orders back in your cart.
+
+- **The past order is never changed.** Only the cart is written.
+- **Today's menu, not the old snapshot:** the cart is priced from the current menu like any cart, and checkout checks everything again. Items that are now unavailable or removed are left out and listed in `skipped` with the reason, instead of refusing the whole reorder.
+- **The cart's own rules apply** through `CartService.add_lines`, all or nothing: a cart holding another restaurant's items is refused (`409`, clear it first); quantities are added to items already in the cart (`400` above 99). A closed restaurant (`409`, the same rule as checkout) or an order with nothing orderable (`409`) adds nothing.
+- **Only your own orders:** another account's order is `404`, as for reads, also for a manager, because the items go into the caller's own cart.
 
 ## Order Lifecycle
 
@@ -837,6 +867,8 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_cart.py` | Active-cart lifecycle, one-restaurant and availability rules, quantities, pricing and persistence. |
 | `tests/test_checkout.py`, `tests/test_orders.py` | Checkout validation, current prices, save-before-close/recovery, immutable snapshots and private order reads. |
 | `tests/test_order_lifecycle.py` | Order lifecycle endpoints. 6.2: allowed manager moves, `409` for every invalid move with `orders.json` unchanged, `422` for statuses not set there, the snapshot byte-for-byte unchanged, `403` for customers, drivers and deactivated accounts, `401`, `404`, and the OpenAPI entry. 6.3: customer cancels own `placed` order, manager cancels `placed`/`preparing`, `409` from `ready` on (customer: from `preparing` on), `404` for another customer's order, `403` driver/deactivated, the cancelled order still retrievable with its snapshot. 6.4: `GET /orders/all` newest first and filtered by status, `403`/`401` for everyone but managers, a manager reads any single order, customer routes still return only the caller's orders, and reads change nothing. 6.6: every allowed move and cancel through the API after a real checkout, representative invalid moves rejected with `orders.json` unchanged, and historical integrity: after a menu price/name change, a menu-item deactivation, a restaurant rename/close and a customer address change, delivered and cancelled orders still show their original items, prices, totals and address (customer and manager views). |
+| `tests/test_favourites.py` | Favourites: empty at first, newest first, saved on the account and kept after a restart, saving twice and removing an unsaved one change nothing, a closed restaurant can be saved, unknown restaurant `404` with nothing written, the restaurant shown as it is now, each account sees only its own (managers and drivers too), not part of `GET /customers/me`, kept after a profile update, `401`/`403`, `422` ids, concurrent saves all kept, OpenAPI. |
+| `tests/test_reorder.py` | Order again: same items and quantities in the cart, the past order unchanged, today's prices, unavailable or removed items skipped with a reason, nothing orderable `409`, closed restaurant `409`, another restaurant's cart `409` unchanged, quantities added to existing lines and `400` above the limit with nothing added, a cancelled order can be reordered, reorder then checkout makes a new order, another account's order `404` (also for a manager), `401`/`403`, OpenAPI. |
 | `tests/test_order_statuses.py` | Order statuses and the transition table (6.1): the table covers exactly `ORDER_STATUSES`, every allowed move passes, every other move (same status, backwards, skipping a step, leaving a final status) is refused with `409`, unknown statuses are rejected, saved `placed` orders still load, every status is accepted by the `Order` model, and no status string is written anywhere else in `app/`. |
 | `tests/test_reports.py` | Report calculations (8.2/8.5): delivered-only revenue as exact 2-dp `Decimal`, cancelled orders left out of top items, snapshot names, every status counted with zeros, the tie rule, empty data, and that no data file changes. Report endpoints (8.3): 401 without a token, 403 for customers, drivers and deactivated accounts, 200 for the manager with data and with empty data, and the OpenAPI response shapes. |
 | `tests/test_business_rules.py` | Business-rule documentation points to existing service methods and tests; the full rule table is supplied by the 5.3 fix. |
@@ -849,9 +881,10 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
 | `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, and a report discarded after sign-out. |
 | `tests/frontend/notifications.test.mjs` | Notification calls, badge text, links per role, the unread-count poller (interval, sign-out, stale account, out-of-order answers, timeout, backoff and recovery, hidden tab) and the bell (list, plain-text messages, open at once while marking read, mark all read and its ordering with list loads, retry, account change). |
-| `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. 6.5: status pills in order history and detail; the Cancel button only while `placed`, posting to `/orders/{id}/cancel` and rendering the returned order; a refused cancel shows the API message and reloads the order, dropping the button once it moved on; the order queue is managers-only with no request otherwise, offers only the allowed moves per status, sends `PATCH /orders/{id}/status` or the cancel call and reloads, filters by status, and shows a `409`. |
+| `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. 6.5: status pills in order history and detail; the Cancel button only while `placed`, posting to `/orders/{id}/cancel` and rendering the returned order; a refused cancel shows the API message and reloads the order, dropping the button once it moved on; the order queue is managers-only with no request otherwise, offers only the allowed moves per status, sends `PATCH /orders/{id}/status` or the cancel call and reloads, filters by status, and shows a `409`. Order again: only on your own orders, posts to `/orders/{id}/reorder` and opens the cart when everything was added, names the items left out with a **Go to cart** link, and shows a refused reorder's message. |
 | `tests/frontend/roles.test.mjs` | 9.8: the role names match the API's, `hasRole` with several roles and when signed out, `isManager`, and `canViewReports` for each role. |
-| `tests/frontend/orders.test.mjs` | 6.5: status labels in lifecycle order, the next manager step for each status, which roles and statuses get a Cancel button, `canManageOrders` per role, and the paths, methods and bodies of the three order-management calls. |
+| `tests/frontend/favourites.test.mjs` | Favourites: the three `/customers/me/favourites` calls, load in the API's order, save/remove toggling as the API answers, nothing requested when signed out, another account never sees the previous account's favourites, a late answer after switching accounts is ignored, and clear. |
+| `tests/frontend/orders.test.mjs` | Order again: the reorder call, offered only on the caller's own orders, and the summary (item count, items left out). 6.5: status labels in lifecycle order, the next manager step for each status, which roles and statuses get a Cancel button, `canManageOrders` per role, and the paths, methods and bodies of the three order-management calls. |
 
 **Isolated test data:** `tests/conftest.py` copies all six JSON files into a fresh temporary folder before **every** test and sets their paths in `app.core.config`. Feature tests start with empty carts, orders and deliveries; the seeded workflow test explicitly restores the representative history in its temporary directory. Tests can create and update freely without changing the committed data or affecting each other. Restart tests use separate copies through `DATA_DIR`.
 
@@ -901,11 +934,13 @@ Food-delivery-app/
 │   │   ├── cart_service.py
 │   │   ├── checkout_service.py
 │   │   ├── customer_service.py
+│   │   ├── favourite_service.py    # favourite restaurants, stored on the account
 │   │   ├── menu_service.py
 │   │   ├── notification_service.py
 │   │   ├── notifier.py               # which event notifies whom, and the message
 │   │   ├── order_service.py
 │   │   ├── pricing.py
+│   │   ├── reorder_service.py      # "order again": a past order's items back into the cart
 │   │   └── restaurant_service.py
 │   └── main.py                     # app, /health, error handlers, CORS
 ├── data/
@@ -926,7 +961,8 @@ Food-delivery-app/
 │   ├── api.mjs                     # HTTP, token/session state and backend errors
 │   ├── account.mjs                 # registration, sign-in and account forms
 │   ├── shopping.mjs                # menu/cart actions, checkout, order views and the order queue
-│   ├── orders.mjs                  # order status labels, which buttons to offer, order-management calls
+│   ├── orders.mjs                  # order status labels, which buttons to offer, order calls (incl. reorder)
+│   ├── favourites.mjs              # favourites calls and the signed-in account's saved restaurant ids
 │   ├── notifications.mjs           # header bell, unread badge and polling
 │   ├── roles.mjs                   # role names (mirroring app/schemas/customer.py) and role checks
 │   ├── shopping.css
@@ -944,10 +980,12 @@ Food-delivery-app/
 │   ├── test_customer_update.py
 │   ├── test_customers.py
 │   ├── test_deactivation.py
+│   ├── test_favourites.py
 │   ├── test_health.py
 │   ├── test_integration.py
 │   ├── test_menu.py
 │   ├── test_orders.py
+│   ├── test_reorder.py
 │   ├── test_restaurants.py
 │   ├── test_workflow.py
 │   └── frontend/                   # Node built-in tests; no npm install required

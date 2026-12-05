@@ -30,6 +30,8 @@ REQUIRED_RULES = [
     "A delivery is only created for a `ready` order, and an order has at most one active delivery",
     "Only an active driver can be assigned to a delivery",
     "Notifications are only created for status changes that succeed",
+    "Favourites only hold restaurants that exist, and each account sees only its own",
+    "Order again never changes the past order and follows the cart's rules",
     "A delivery and its order never disagree after a successful status change",
 ]
 

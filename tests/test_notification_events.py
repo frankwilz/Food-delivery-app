@@ -56,6 +56,23 @@ def test_checkout_notifies_the_customer_and_the_manager(client):
     assert stored()[0]["created_at"] >= order["created_at"]
 
 
+def test_favourites_and_reorder_keep_notifications_tied_to_the_new_checkout(client):
+    original_id = place_order(client)
+    original = client.get(f"/orders/{original_id}", headers=auth(BEN)).json()
+    before = len(stored())
+    assert client.put("/customers/me/favourites/1", headers=auth(BEN)).status_code == 200
+    reordered = client.post(f"/orders/{original_id}/reorder", headers=auth(BEN))
+    assert reordered.status_code == 200, reordered.json()
+    assert sent_since(before) == []  # Saving and rebuilding the cart do not place an order.
+    checkout = client.post("/checkout", headers=auth(BEN))
+    assert checkout.status_code == 201, checkout.json()
+    new_id = checkout.json()["id"]
+    assert new_id != original_id
+    assert sent_since(before) == [(BEN, "order_placed", new_id, None), (MANAGER, "new_order", new_id, None)]
+    assert client.get(f"/orders/{original_id}", headers=auth(BEN)).json() == original
+    assert [restaurant["id"] for restaurant in client.get("/customers/me/favourites", headers=auth(BEN)).json()] == [1]
+
+
 @pytest.mark.parametrize("status", ["preparing", "ready"])
 def test_kitchen_status_changes_notify_the_customer(client, status):
     order_id = place_order(client)

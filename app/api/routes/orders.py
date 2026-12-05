@@ -6,13 +6,16 @@ from app.api.dependencies import (
     MANAGER_ONLY,
     get_current_customer,
     get_order_service,
+    get_reorder_service,
     require_manager,
     require_roles,
 )
+from app.schemas.cart import ReorderResponse
 from app.schemas.customer import CUSTOMER, MANAGER
 from app.schemas.error import ErrorResponse
 from app.schemas.order import Order, OrderStatus, OrderStatusUpdate
 from app.services.order_service import OrderService
+from app.services.reorder_service import ReorderService
 
 router = APIRouter(tags=["orders"])
 
@@ -128,3 +131,38 @@ def cancel_order(
     service: OrderService = Depends(get_order_service),
 ):
     return service.cancel(account, order_id)
+
+
+@router.post(
+    "/orders/{order_id}/reorder",
+    response_model=ReorderResponse,
+    tags=["orders", "cart"],
+    summary="Order again",
+    description=(
+        "Adds the items of one of the signed-in account's past orders (any status) to its cart, with the same "
+        "quantities, and returns the cart. The past order is never changed. The cart is priced from the "
+        "**current** menu, so prices may differ from the order; checkout checks everything again as usual.\n\n"
+        "- Items that are now unavailable or removed are left out and listed in `skipped` with the reason.\n"
+        "- The cart's usual rules apply: if it already holds items from another restaurant the reorder is "
+        "refused (409); items already in the cart have the quantities added (400 above the limit). In both "
+        "cases the cart is not changed.\n"
+        "- 409 if the restaurant is closed or none of the items can be ordered now.\n"
+        "- Another customer's order is 404, the same as for reads (also for managers: it is your cart)."
+    ),
+    responses={
+        400: {"model": ErrorResponse, "description": "A quantity in the cart would exceed the maximum"},
+        **SIGNED_IN,
+        404: {"model": ErrorResponse, "description": "No such order of yours"},
+        409: {
+            "model": ErrorResponse,
+            "description": "The cart holds another restaurant's items, the restaurant is closed, or nothing "
+            "in the order can be ordered now",
+        },
+    },
+)
+def reorder(
+    order_id: ORDER_ID,
+    customer: dict = Depends(get_current_customer),
+    service: ReorderService = Depends(get_reorder_service),
+):
+    return service.reorder(customer["id"], order_id)

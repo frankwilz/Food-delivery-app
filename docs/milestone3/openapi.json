@@ -1151,6 +1151,245 @@
         ]
       }
     },
+    "/customers/me/favourites": {
+      "get": {
+        "tags": [
+          "favourites"
+        ],
+        "summary": "List my favourite restaurants",
+        "description": "Returns the restaurants the signed-in account has saved, most recently saved first, as they are now (a renamed or closed restaurant shows its current name and `is_open`). Empty until one is saved.",
+        "operationId": "list_favourites_customers_me_favourites_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Restaurant"
+                  },
+                  "type": "array",
+                  "title": "Response List Favourites Customers Me Favourites Get"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The customer account has been deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/customers/me/favourites/{restaurant_id}": {
+      "put": {
+        "tags": [
+          "favourites"
+        ],
+        "summary": "Save a restaurant as a favourite",
+        "description": "Adds the restaurant to the signed-in account's favourites and returns the updated list. Saving one that is already saved changes nothing, so the request can safely be repeated. A closed restaurant can be saved. No request body.",
+        "operationId": "add_favourite_customers_me_favourites__restaurant_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "restaurant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Id of the restaurant.",
+              "title": "Restaurant Id"
+            },
+            "description": "Id of the restaurant."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Restaurant"
+                  },
+                  "title": "Response Add Favourite Customers Me Favourites  Restaurant Id  Put"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The customer account has been deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The restaurant does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "favourites"
+        ],
+        "summary": "Remove a favourite restaurant",
+        "description": "Removes the restaurant from the signed-in account's favourites and returns the updated list. Removing one that is not saved changes nothing.",
+        "operationId": "remove_favourite_customers_me_favourites__restaurant_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "restaurant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Id of the restaurant.",
+              "title": "Restaurant Id"
+            },
+            "description": "Id of the restaurant."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Restaurant"
+                  },
+                  "title": "Response Remove Favourite Customers Me Favourites  Restaurant Id  Delete"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The customer account has been deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/login": {
       "post": {
         "summary": "Log in",
@@ -2153,6 +2392,118 @@
           },
           "409": {
             "description": "The order can no longer be cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{order_id}/reorder": {
+      "post": {
+        "tags": [
+          "orders",
+          "orders",
+          "cart"
+        ],
+        "summary": "Order again",
+        "description": "Adds the items of one of the signed-in account's past orders (any status) to its cart, with the same quantities, and returns the cart. The past order is never changed. The cart is priced from the **current** menu, so prices may differ from the order; checkout checks everything again as usual.\n\n- Items that are now unavailable or removed are left out and listed in `skipped` with the reason.\n- The cart's usual rules apply: if it already holds items from another restaurant the reorder is refused (409); items already in the cart have the quantities added (400 above the limit). In both cases the cart is not changed.\n- 409 if the restaurant is closed or none of the items can be ordered now.\n- Another customer's order is 404, the same as for reads (also for managers: it is your cart).",
+        "operationId": "reorder_orders__order_id__reorder_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "The order's identifier.",
+              "title": "Order Id"
+            },
+            "description": "The order's identifier."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReorderResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data file could not be read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A quantity in the cart would exceed the maximum",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, invalid or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The customer account has been deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such order of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The cart holds another restaurant's items, the restaurant is closed, or nothing in the order can be ordered now",
             "content": {
               "application/json": {
                 "schema": {
@@ -4922,6 +5273,75 @@
           "created_at"
         ],
         "title": "PublicReview"
+      },
+      "ReorderLine": {
+        "properties": {
+          "menu_item_id": {
+            "type": "integer",
+            "title": "Menu Item Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The name saved with the order."
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Only for a skipped line: why it can't be ordered now (e.g. unavailable)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "menu_item_id",
+          "name",
+          "quantity"
+        ],
+        "title": "ReorderLine",
+        "description": "A line of the past order: what was added again, or why it was left out."
+      },
+      "ReorderResponse": {
+        "properties": {
+          "cart": {
+            "$ref": "#/components/schemas/CartResponse",
+            "description": "The cart afterwards, priced from the **current** menu."
+          },
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/ReorderLine"
+            },
+            "type": "array",
+            "title": "Added",
+            "description": "Lines of the past order that were added to the cart."
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/ReorderLine"
+            },
+            "type": "array",
+            "title": "Skipped",
+            "description": "Lines left out because the item is no longer available or was removed, each with a reason."
+          }
+        },
+        "type": "object",
+        "required": [
+          "cart",
+          "added",
+          "skipped"
+        ],
+        "title": "ReorderResponse",
+        "description": "Result of `POST /orders/{order_id}/reorder`."
       },
       "Restaurant": {
         "properties": {

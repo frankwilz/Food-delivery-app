@@ -9,6 +9,7 @@ from app.schemas.menu_item import MenuItem
 from app.schemas.notification import Notification
 from app.schemas.order import Order
 from app.schemas.restaurant import Restaurant
+from app.services.favourite_service import FAVOURITES_FIELD
 
 SCHEMAS = {
     "restaurants": Restaurant,
@@ -39,6 +40,12 @@ def load_and_check(data_dir: Path) -> dict[str, dict[int, dict]]:
 
     for item in data["menu_items"].values():
         assert item["restaurant_id"] in data["restaurants"]
+
+    # Favourites are stored on the account; an account without the field has none
+    for customer in data["customers"].values():
+        favourites = customer.get(FAVOURITES_FIELD, [])
+        assert len(favourites) == len(set(favourites)), f"customer {customer['id']} saves a restaurant twice"
+        assert all(restaurant_id in data["restaurants"] for restaurant_id in favourites)
 
     active_customers = []
     for cart in data["carts"].values():

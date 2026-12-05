@@ -59,6 +59,31 @@ test('delivered order page connects the review section to the shopping view', as
   assert.ok(screen.calls.some(call => call.path === '/orders/7/reviews'));
 });
 
+test('a delivered order can be reviewed and ordered again from the same page', async () => {
+  globalThis.location = { hash: '#/orders/7' };
+  const screen = setup((path, options) => {
+    if (path === '/orders/7') return { ...order, subtotal: 10, total: 10, created_at: saved.created_at };
+    if (path === '/orders/7/reviews') return options?.method === 'POST' ? saved : [];
+    if (path === '/orders/7/reorder') return { added: [{ name: 'Pizza', quantity: 1 }], skipped: [], cart: {} };
+    return [];
+  });
+  const app = el('main', {}), destinations = [];
+  const shopping = createShopping({ app, el, request: screen.request, getUser: screen.getUser,
+    money: value => '$' + value, navigate: path => destinations.push(path), toast() {} });
+  await shopping.showOrder(7); await flush();
+  const again = app.querySelectorAll('button').find(button => button.textContent === 'Order again');
+  assert.ok(again);
+  const form = app.querySelectorAll('form')[0];
+  form.querySelectorAll('select')[0].value = '4';
+  form.querySelectorAll('textarea')[0].value = 'Tasty';
+  await form.fire('submit');
+  assert.match(app.textContent, /Your review is saved/);
+  await again.fire('click');
+  assert.deepEqual(destinations, ['#/cart']);
+  assert.deepEqual(screen.calls.filter(call => call.options?.method === 'POST').map(call => call.path),
+    ['/orders/7/reviews', '/orders/7/reorder']);
+});
+
 test('rating selection is required and POST uses the saved order item; response replaces the form', async () => {
   const screen = setup((path, options) => options?.method === 'POST' ? saved : []);
   const panel = screen.views.orderSection(order, screen.guard); await flush();

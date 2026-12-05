@@ -418,3 +418,59 @@ test('a ready order without a delivery yet tells the customer one is coming', as
   await screen.shopping.showOrder(8); await flush();
   assert.match(screen.app.textContent, /A delivery will be arranged shortly/);
 });
+
+// ---------- Order again ----------
+const reorderResult = (skipped = []) => ({
+  cart: { ...cart, items: [] },
+  added: [{ menu_item_id: 1, name: 'Pizza', quantity: 2 }],
+  skipped,
+});
+
+test('Order again is offered on your own orders only', async () => {
+  for (const [account, offered] of [[customer, true], [{ ...manager, id: 1 }, true], [manager, false]]) {
+    const screen = setup(() => placedOrder);
+    screen.setUser(account);
+    location.hash = '#/orders/42';
+    await screen.shopping.showOrder(42);
+    assert.equal(Boolean(screen.findButton('Order again')), offered, JSON.stringify(account));
+  }
+});
+
+test('Order again posts to the reorder endpoint and opens the cart when everything was added', async () => {
+  const screen = setup((path, options) => options?.method === 'POST' ? reorderResult() : { ...placedOrder, status: 'delivered' });
+  screen.setUser(customer);
+  location.hash = '#/orders/42';
+  await screen.shopping.showOrder(42);
+  await screen.findButton('Order again').fire('click'); await flush();
+  // A delivered order also loads its delivery section, so look the call up by path
+  assert.deepEqual(screen.calls.filter(call => call.path.endsWith('/reorder')),
+    [{ path: '/orders/42/reorder', options: { method: 'POST' } }]);
+  assert.deepEqual(screen.destinations, ['#/cart']);
+});
+
+test('items that could not be added are named, with a link to the cart', async () => {
+  const skipped = [{ menu_item_id: 2, name: 'Salad', quantity: 1, reason: 'Menu item 2 (Salad) is currently unavailable' }];
+  const screen = setup((path, options) => options?.method === 'POST' ? reorderResult(skipped) : placedOrder);
+  screen.setUser(customer);
+  location.hash = '#/orders/42';
+  await screen.shopping.showOrder(42);
+  await screen.findButton('Order again').fire('click'); await flush();
+  assert.deepEqual(screen.destinations, []);
+  assert.match(screen.app.textContent, /Added 2 items to your cart: 2 × Pizza\. Not added .*1 × Salad/);
+  assert.ok(screen.app.querySelectorAll('a').some(link => link.href === '#/cart' && link.textContent === 'Go to cart'));
+  assert.ok(!screen.findButton('Order again').disabled);
+});
+
+test('a refused reorder shows the API message and keeps the button', async () => {
+  const screen = setup((path, options) => {
+    if (options?.method === 'POST') throw new Error('409 Menu item 4 (Taco) is from restaurant 2, but the cart has items from restaurant 1. Clear the cart to order from another restaurant.');
+    return placedOrder;
+  });
+  screen.setUser(customer);
+  location.hash = '#/orders/42';
+  await screen.shopping.showOrder(42);
+  await screen.findButton('Order again').fire('click'); await flush();
+  assert.match(screen.app.textContent, /Clear the cart to order from another restaurant/);
+  assert.deepEqual(screen.destinations, []);
+  assert.ok(!screen.findButton('Order again').disabled);
+});
