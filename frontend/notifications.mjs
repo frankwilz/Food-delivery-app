@@ -135,8 +135,11 @@ export function createNotificationBell({ el, request, getUser, navigate, refresh
   let loaded = [];
   let version = 0; // a list that arrives after the bell was closed, reopened or the account changed is ignored
   let loading = false;
-  let marking = false;
-  const markingRead = new Set(); // ids whose mark-read request has not finished yet
+  let marking = false; // a Mark all read request is on its way; closing the bell stops waiting for it
+  let markRun = 0; // the newest Mark all read request; only it clears `marking`
+  // Ids whose mark-read request has not finished yet. Ids are unique across accounts, so this is kept on
+  // sign-out: signing back in to the same account while one is on its way still shows it read.
+  const markingRead = new Set();
 
   const badge = el('span', { class: 'notif-count', 'aria-hidden': 'true', hidden: true });
   const button = el('button', {
@@ -224,14 +227,18 @@ export function createNotificationBell({ el, request, getUser, navigate, refresh
     if (getUser()?.id !== user?.id) return;
     // It may also have been read elsewhere (another tab), so take the server's own count
     refreshCount();
-    // It failed but was shown as read in a list opened meanwhile: fetch the list again
-    if (!saved && open) void load();
+    // Fetch the list again if the bell was reopened meanwhile and either a list requested before this
+    // finished is still on its way (it may call the notification unread), or this failed but the list
+    // on show calls it read
+    if (open && (loading || !saved)) void load();
   }
 
   function show() {
     open = true;
     panel.hidden = false;
     button.setAttribute('aria-expanded', 'true');
+    // A notification may have arrived since the last poll: keep the badge (and Mark all read) in step with the list
+    refreshCount();
     return load();
   }
 
@@ -239,6 +246,9 @@ export function createNotificationBell({ el, request, getUser, navigate, refresh
     open = false;
     version += 1;
     loading = false;
+    // A Mark all read that never answers must not leave the button disabled for good
+    marking = false;
+    markRun += 1;
     syncReadAll();
     panel.hidden = true;
     button.setAttribute('aria-expanded', 'false');
@@ -248,6 +258,7 @@ export function createNotificationBell({ el, request, getUser, navigate, refresh
   readAll.addEventListener('click', async () => {
     const mine = version;
     const account = getUser()?.id;
+    const run = ++markRun;
     marking = true;
     syncReadAll();
     try {
@@ -268,16 +279,16 @@ export function createNotificationBell({ el, request, getUser, navigate, refresh
       message.className = 'notif-msg error';
       message.textContent = 'Could not mark them read (' + error.message + ').';
     } finally {
-      marking = false;
-      syncReadAll();
+      if (run === markRun) {
+        marking = false;
+        syncReadAll();
+      }
     }
   });
 
   // Forget the previous account's list (e.g. on sign-out)
   function reset() {
     close();
-    marking = false;
-    markingRead.clear();
     loaded = [];
     list.textContent = '';
     setCount(0);

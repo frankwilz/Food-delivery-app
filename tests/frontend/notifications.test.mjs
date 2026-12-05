@@ -365,11 +365,11 @@ test('marking read also asks the server for the real count', async () => {
   bell.setCount(1);
   await bell.open(); await flush();
   await panel.byClass('notif-item')[0].fire('click');
-  assert.equal(refreshes.length, 1);
+  assert.equal(refreshes.length, 2); // opening, then marking read
   bell.setCount(1);
   await bell.open(); await flush();
   await panel.byClass('notif-read-all')[0].fire('click');
-  assert.equal(refreshes.length, 2);
+  assert.equal(refreshes.length, 4);
 });
 
 test('mark all read that finishes after the account changed leaves the new account alone', async () => {
@@ -454,9 +454,9 @@ test('clicking a notification opens the order without waiting for it to be marke
   assert.deepEqual(visited, ['#/orders/12']);
   assert.equal(bell.isOpen(), false);
   assert.equal(bell.node.children[0].byClass('notif-count')[0].textContent, '1');
-  assert.equal(refreshes.length, 0);
+  assert.equal(refreshes.length, 1); // only the one from opening
   patch.resolve({}); await clicking;
-  assert.equal(refreshes.length, 1);
+  assert.equal(refreshes.length, 2);
 });
 
 test('if marking read fails the server count is asked for again', async () => {
@@ -468,7 +468,7 @@ test('if marking read fails the server count is asked for again', async () => {
   await bell.open(); await flush();
   await panel.byClass('notif-item')[0].fire('click');
   assert.deepEqual(visited, ['#/orders/12']);
-  assert.equal(refreshes.length, 1);
+  assert.equal(refreshes.length, 2);
 });
 
 test('a list reopened while a notification is being marked read shows it read', async () => {
@@ -483,6 +483,34 @@ test('a list reopened while a notification is being marked read shows it read', 
   assert.equal(panel.byClass('unread').length, 0);
   patch.resolve({}); await clicking;
   assert.equal(panel.byClass('unread').length, 0);
+});
+
+test('a list requested before marking read finished, that arrives after it, is fetched again', async () => {
+  const patch = deferred();
+  const lists = [];
+  let serverRead = false;
+  const { bell, panel, calls } = bellSetup((path, options) => {
+    if (options?.method === 'PATCH') return patch.promise.then(() => { serverRead = true; return {}; });
+    if (lists.length === 0) { lists.push(null); return NOTES.map(note => ({ ...note })); }
+    // Later lists are held back; each answers with what the server held when it was asked
+    const answer = deferred();
+    const snapshot = NOTES.map(note => ({ ...note, is_read: note.is_read || serverRead }));
+    lists.push(() => answer.resolve(snapshot));
+    return answer.promise;
+  });
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const clicking = panel.byClass('notif-item')[0].fire('click'); await flush();
+  const reopening = bell.open(); await flush();
+  // The PATCH finishes first, then the list that was asked for before it
+  patch.resolve(); await clicking; await flush();
+  lists[1](); await reopening; await flush();
+  assert.equal(panel.byClass('notif-item').length, 0); // that older list was dropped
+  assert.deepEqual(calls.map(call => call.options?.method ?? 'GET'), ['GET', 'PATCH', 'GET', 'GET']);
+  lists[2](); await flush();
+  assert.equal(panel.byClass('notif-item').length, 2);
+  assert.equal(panel.byClass('unread').length, 0);
+  assert.equal(panel.byClass('notif-read-all')[0].disabled, true);
 });
 
 test('if marking read fails while the bell is open again, the list is fetched again', async () => {
@@ -510,6 +538,62 @@ test('a mark read that finishes after the account changed leaves the new account
   bell.reset();
   bell.setCount(4);
   patch.resolve({}); await clicking;
-  assert.equal(refreshes.length, 0);
+  assert.equal(refreshes.length, 1); // only the one from opening
   assert.equal(bell.node.children[0].byClass('notif-count')[0].textContent, '4');
+});
+
+test('opening the bell also asks for the unread count, so it matches the list', async () => {
+  const { bell, refreshes } = bellSetup();
+  await bell.open(); await flush();
+  assert.equal(refreshes.length, 1);
+});
+
+test('a mark all read that never answers stops blocking the button once the bell is closed', async () => {
+  const { bell, panel, calls } = bellSetup((path, options) => options?.method === 'POST' ? new Promise(() => {})
+    : NOTES.map(note => ({ ...note })));
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const readAll = panel.byClass('notif-read-all')[0];
+  void readAll.fire('click'); await flush();
+  assert.equal(readAll.disabled, true);
+  bell.close();
+  await bell.open(); await flush();
+  assert.equal(readAll.disabled, false);
+  void readAll.fire('click'); await flush();
+  assert.equal(calls.filter(call => call.options?.method === 'POST').length, 2);
+});
+
+test('an older mark all read finishing does not unblock a newer one still on its way', async () => {
+  const posts = [];
+  const { bell, panel, calls } = bellSetup((path, options) => {
+    if (options?.method !== 'POST') return NOTES.map(note => ({ ...note }));
+    const answer = deferred(); posts.push(answer); return answer.promise;
+  });
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const readAll = panel.byClass('notif-read-all')[0];
+  const first = readAll.fire('click'); await flush();
+  bell.close();
+  await bell.open(); await flush();
+  const second = readAll.fire('click'); await flush();
+  posts[0].resolve({ marked_read: 1 }); await first; await flush();
+  bell.setCount(1); // a poll arrives
+  assert.equal(readAll.disabled, true);
+  await readAll.fire('click');
+  assert.equal(calls.filter(call => call.options?.method === 'POST').length, 2);
+  posts[1].resolve({ marked_read: 0 }); await second;
+});
+
+test('signing back in to the same account while marking read still shows it read', async () => {
+  const patch = deferred();
+  const { bell, panel } = bellSetup((path, options) => options?.method === 'PATCH' ? patch.promise
+    : NOTES.map(note => ({ ...note })));
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const clicking = panel.byClass('notif-item')[0].fire('click'); await flush();
+  bell.reset(); // signed out and back in as the same account
+  await bell.open(); await flush();
+  assert.equal(panel.byClass('unread').length, 0);
+  patch.resolve({}); await clicking;
+  assert.equal(panel.byClass('unread').length, 0);
 });
