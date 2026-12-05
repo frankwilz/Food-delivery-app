@@ -57,6 +57,17 @@ class CartLine(BaseModel):
     )
 
 
+class ReorderLine(BaseModel):
+    """A line of the past order: what was added again, or why it was left out."""
+
+    menu_item_id: int
+    name: str = Field(description="The name saved with the order.")
+    quantity: int
+    reason: str | None = Field(
+        default=None, description="Only for a skipped line: why it can't be ordered now (e.g. unavailable)."
+    )
+
+
 class CartResponse(BaseModel):
     """A cart with prices calculated by the backend from the current menu."""
 
@@ -67,3 +78,13 @@ class CartResponse(BaseModel):
     items: list[CartLine]
     subtotal: float = Field(description="Sum of the line totals.")
     total: float = Field(description="Amount to pay. For now this equals the subtotal (no delivery fee or tax).")
+
+
+class ReorderResponse(BaseModel):
+    """Result of `POST /orders/{order_id}/reorder`."""
+
+    cart: CartResponse = Field(description="The cart afterwards, priced from the **current** menu.")
+    added: list[ReorderLine] = Field(description="Lines of the past order that were added to the cart.")
+    skipped: list[ReorderLine] = Field(
+        description="Lines left out because the item is no longer available or was removed, each with a reason."
+    )

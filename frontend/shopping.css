@@ -34,6 +34,10 @@
 .order-line { display: flex; justify-content: space-between; gap: 1rem; }
 .menu-actions .unavailable, .shopping-panel .unavailable { color: var(--danger); font-size: .9rem; }
 .muted { color: var(--muted); }
+/* Favourites: the small tag on saved restaurant cards, and the save toggle (selected like a chip) */
+.fav-tag { border: 1px solid #efd7b4; border-radius: 999px; background: #fff1da; color: #8b5d22; padding: 2px 8px; font-size: 10px; font-weight: 800; white-space: nowrap; }
+.hero-body .fav-btn { margin-top: 18px; }
+.btn.ghost.fav-btn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .order-card-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .order-card-foot { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; padding-top: .75rem; border-top: 1px solid var(--line); }
 .order-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }

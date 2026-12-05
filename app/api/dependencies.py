@@ -32,8 +32,10 @@ from app.services.cart_service import CartService
 from app.services.checkout_service import CheckoutService
 from app.services.customer_service import CustomerService
 from app.services.delivery_service import DeliveryService
+from app.services.favourite_service import FavouriteService
 from app.services.menu_service import MenuService
 from app.services.order_service import OrderService
+from app.services.reorder_service import ReorderService
 from app.services.report_service import ReportService
 from app.services.restaurant_service import RestaurantService
 from app.services.review_service import ReviewService
@@ -72,6 +74,13 @@ def get_customer_service(repository: CustomerRepository = Depends(get_customer_r
     return CustomerService(repository)
 
 
+def get_favourite_service(
+    customers: CustomerRepository = Depends(get_customer_repository),
+    restaurants: RestaurantRepository = Depends(get_restaurant_repository),
+) -> FavouriteService:
+    return FavouriteService(customers, restaurants)
+
+
 def get_restaurant_service(repository: RestaurantRepository = Depends(get_restaurant_repository)) -> RestaurantService:
     return RestaurantService(repository)
 
@@ -104,6 +113,15 @@ def get_checkout_service(
 
 def get_order_service(orders: OrderRepository = Depends(get_order_repository)) -> OrderService:
     return OrderService(orders)
+
+
+def get_reorder_service(
+    order_service: OrderService = Depends(get_order_service),
+    cart_service: CartService = Depends(get_cart_service),
+    menu_service: MenuService = Depends(get_menu_service),
+    restaurants: RestaurantRepository = Depends(get_restaurant_repository),
+) -> ReorderService:
+    return ReorderService(order_service, cart_service, menu_service, restaurants)
 
 
 def get_delivery_service(

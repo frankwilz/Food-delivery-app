@@ -101,6 +101,31 @@ class CartService:
             cart = self.cart_repository.update(cart["id"], {"items": items, "restaurant_id": item["restaurant_id"]})
         return self.priced(cart)
 
+    def add_lines(self, customer_id: int, lines: list[tuple[dict, int]]) -> dict:
+        """Add several (menu item, quantity) lines at once, all or nothing. Used by reorder.
+
+        The same rules as `add_item`: every item must be from the cart's restaurant (409 otherwise) and
+        no line may end up above `MAX_QUANTITY` (400). The items must already have been checked with
+        `MenuService.get_orderable_item`. If any line is refused, the cart is not changed at all.
+        """
+        with transaction(self.cart_repository):
+            cart = self.get_or_create_active_cart(customer_id)
+            items = [dict(line) for line in cart["items"]]
+            for item, quantity in lines:
+                if items and cart["restaurant_id"] not in (None, item["restaurant_id"]):
+                    raise DifferentRestaurantError(item, cart["restaurant_id"])
+                existing = next((line for line in items if line["menu_item_id"] == item["id"]), None)
+                if existing is None:
+                    items.append({"menu_item_id": item["id"], "quantity": quantity})
+                else:
+                    if existing["quantity"] + quantity > MAX_QUANTITY:
+                        raise QuantityLimitError(item["id"], existing["quantity"] + quantity)
+                    existing["quantity"] += quantity
+                cart = {**cart, "restaurant_id": item["restaurant_id"]}
+            # Saved once, after every line was accepted
+            cart = self.cart_repository.update(cart["id"], {"items": items, "restaurant_id": cart["restaurant_id"]})
+        return self.priced(cart)
+
     # --- 3.4 Update quantities ---
 
     def update_quantity(self, customer_id: int, menu_item_id: int, quantity: int) -> dict:

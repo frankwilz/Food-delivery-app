@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ORDER_STATUSES, canCancel, canManageOrders, nextManagerStatus, orderCalls, statusLabel } from '../../frontend/orders.mjs';
+import {
+  ORDER_STATUSES, canCancel, canManageOrders, canReorder, nextManagerStatus, orderCalls, reorderSummary, statusLabel,
+} from '../../frontend/orders.mjs';
 
 test('every order status has a label, in lifecycle order', () => {
   assert.deepEqual(ORDER_STATUSES.map(statusLabel),
@@ -36,4 +38,21 @@ test('order calls use the 6.2-6.4 endpoints', () => {
   assert.equal(options.headers['Content-Type'], 'application/json');
   assert.deepEqual(JSON.parse(options.body), { status: 'ready' });
   assert.deepEqual(orderCalls.cancel(7), ['/orders/7/cancel', { method: 'POST' }]);
+});
+
+test('the reorder call and who is offered it', () => {
+  assert.deepEqual(orderCalls.reorder(7), ['/orders/7/reorder', { method: 'POST' }]);
+  const order = { id: 7, customer_id: 1 };
+  assert.equal(canReorder(order, { id: 1, role: 'customer' }), true);
+  assert.equal(canReorder(order, { id: 1, role: 'manager' }), true);
+  assert.equal(canReorder(order, { id: 2, role: 'manager' }), false);
+  assert.equal(canReorder(order, null), false);
+});
+
+test('the reorder summary counts the items and names any left out', () => {
+  const pizza = { name: 'Pizza', quantity: 2 };
+  assert.equal(reorderSummary({ added: [pizza], skipped: [] }), 'Added 2 items to your cart');
+  assert.equal(reorderSummary({ added: [{ name: 'Salad', quantity: 1 }], skipped: [] }), 'Added 1 item to your cart');
+  assert.equal(reorderSummary({ added: [pizza], skipped: [{ name: 'Wings', quantity: 3 }] }),
+    "Added 2 items to your cart: 2 × Pizza. Not added (can't be ordered right now): 3 × Wings.");
 });
