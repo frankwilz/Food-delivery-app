@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_BACKOFF_MS, POLL_INTERVAL_MS, badgeText, createNotificationBell, createNotificationPoller, linkFor,
+  MAX_BACKOFF_MS, POLL_INTERVAL_MS, REQUEST_TIMEOUT_MS, badgeText, createNotificationBell, createNotificationPoller, linkFor,
   notificationCalls,
 } from '../../frontend/notifications.mjs';
 
@@ -137,6 +137,79 @@ test('refresh asks now, for example after an action', async () => {
   screen.poller.start(); await flush();
   assert.equal(await screen.poller.refresh(), 2);
   assert.deepEqual(screen.counts, [2, 2]);
+});
+
+
+// A response the test releases (or fails) when it chooses
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+test('an older count that arrives after a newer one is ignored', async () => {
+  const answers = [];
+  const screen = setup({ respond: () => { const answer = deferred(); answers.push(answer); return answer.promise; } });
+  screen.poller.start(); await flush();
+  const newer = screen.poller.refresh(); await flush();
+  answers[1].resolve({ unread: 0 });
+  assert.equal(await newer, 0);
+  answers[0].resolve({ unread: 5 }); await flush();
+  assert.deepEqual(screen.counts, [0]);
+});
+
+test('an older request that fails after a newer success does not back off', async () => {
+  const answers = [];
+  const screen = setup({ respond: () => { const answer = deferred(); answers.push(answer); return answer.promise; } });
+  screen.poller.start(); await flush();
+  const newer = screen.poller.refresh(); await flush();
+  answers[1].resolve({ unread: 3 }); await newer;
+  answers[0].reject(new Error('offline')); await flush();
+  assert.deepEqual(screen.counts, [3]);
+  assert.deepEqual(screen.timers.delays(), [POLL_INTERVAL_MS]);
+});
+
+test('signing out aborts the count request on its way', async () => {
+  const screen = setup({ respond: () => new Promise(() => {}) });
+  screen.poller.start(); await flush();
+  screen.poller.stop();
+  assert.equal(screen.calls[0].options.signal.aborted, true);
+});
+
+test('a count from before signing out and back in is ignored', async () => {
+  const answers = [];
+  const screen = setup({ respond: () => { const answer = deferred(); answers.push(answer); return answer.promise; } });
+  screen.poller.start(); await flush();
+  screen.poller.stop();
+  screen.poller.start(); await flush();
+  answers[0].resolve({ unread: 9 }); await flush();
+  assert.deepEqual(screen.counts, []);
+  answers[1].resolve({ unread: 1 }); await flush();
+  assert.deepEqual(screen.counts, [1]);
+});
+
+test('a request that never answers is given up, aborted, and polling carries on', async () => {
+  const screen = setup({ respond: (path, n) => n === 1 ? new Promise(() => {}) : { unread: 4 } });
+  screen.poller.start(); await flush();
+  assert.deepEqual(screen.timers.delays(), [REQUEST_TIMEOUT_MS]);
+  await screen.timers.runAll();
+  assert.equal(screen.calls[0].options.signal.aborted, true);
+  assert.deepEqual(screen.timers.delays(), [POLL_INTERVAL_MS * 2]);
+  await screen.timers.runAll();
+  assert.deepEqual(screen.counts, [4]);
+  assert.deepEqual(screen.timers.delays(), [POLL_INTERVAL_MS]);
+});
+
+test('a success after long backoff returns to the normal interval straight away', async () => {
+  let failing = true;
+  const screen = setup({ respond: () => { if (failing) throw new Error('offline'); return { unread: 1 }; } });
+  screen.poller.start(); await flush();
+  for (let i = 0; i < 10; i++) await screen.timers.runAll();
+  assert.deepEqual(screen.timers.delays(), [MAX_BACKOFF_MS]);
+  // The server is back; a refresh from navigating succeeds before the long wait is over
+  failing = false;
+  assert.equal(await screen.poller.refresh(), 1);
+  assert.deepEqual(screen.timers.delays(), [POLL_INTERVAL_MS]);
 });
 
 
@@ -318,4 +391,125 @@ test('a click on a button already removed from the bell still counts as inside i
   assert.equal(bell.containsEvent({ target: detached, composedPath: () => [detached, bell.node] }), true);
   assert.equal(bell.containsEvent({ target: detached, composedPath: () => [detached] }), false);
   assert.equal(bell.containsEvent({ target: detached }), false);
+});
+
+test('mark all read waits until a loading list has arrived', async () => {
+  const list = deferred();
+  const { bell, panel, calls } = bellSetup((path, options) => options?.method === 'POST' ? { marked_read: 1 } : list.promise);
+  bell.setCount(1);
+  const opening = bell.open(); await flush();
+  const readAll = panel.byClass('notif-read-all')[0];
+  assert.equal(readAll.disabled, true);
+  await readAll.fire('click');
+  assert.deepEqual(calls.map(call => call.options?.method), [undefined]);
+  list.resolve(NOTES.map(note => ({ ...note }))); await opening;
+  assert.equal(readAll.disabled, false);
+  await readAll.fire('click');
+  assert.equal(panel.byClass('unread').length, 0);
+  assert.equal(readAll.disabled, true);
+});
+
+test('a list reloaded while mark all read is on its way is fetched again afterwards', async () => {
+  const post = deferred();
+  let serverRead = false;
+  const { bell, panel, calls } = bellSetup((path, options) => {
+    if (options?.method === 'POST') return post.promise.then(() => { serverRead = true; return { marked_read: 1 }; });
+    return NOTES.map(note => ({ ...note, is_read: note.is_read || serverRead }));
+  });
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const clicking = panel.byClass('notif-read-all')[0].fire('click'); await flush();
+  // Closed and reopened before the POST finished: this list was read before it
+  bell.close();
+  await bell.open(); await flush();
+  assert.equal(panel.byClass('unread').length, 1);
+  post.resolve(); await clicking; await flush();
+  assert.deepEqual(calls.map(call => call.options?.method ?? 'GET'), ['GET', 'POST', 'GET', 'GET']);
+  assert.equal(panel.byClass('unread').length, 0);
+  assert.equal(bell.node.children[0].byClass('notif-count')[0].hidden, true);
+});
+
+test('mark all read cannot be sent twice while the first is on its way', async () => {
+  const post = deferred();
+  const { bell, panel, calls } = bellSetup((path, options) => options?.method === 'POST' ? post.promise
+    : NOTES.map(note => ({ ...note })));
+  bell.setCount(2);
+  await bell.open(); await flush();
+  const readAll = panel.byClass('notif-read-all')[0];
+  const clicking = readAll.fire('click'); await flush();
+  bell.setCount(3); // a poll arrives meanwhile
+  assert.equal(readAll.disabled, true);
+  await readAll.fire('click');
+  post.resolve({ marked_read: 2 }); await clicking;
+  assert.equal(calls.filter(call => call.options?.method === 'POST').length, 1);
+});
+
+test('clicking a notification opens the order without waiting for it to be marked read', async () => {
+  const patch = deferred();
+  const { bell, panel, visited, refreshes } = bellSetup((path, options) => options?.method === 'PATCH' ? patch.promise
+    : NOTES.map(note => ({ ...note })));
+  bell.setCount(2);
+  await bell.open(); await flush();
+  const clicking = panel.byClass('notif-item')[0].fire('click'); await flush();
+  assert.deepEqual(visited, ['#/orders/12']);
+  assert.equal(bell.isOpen(), false);
+  assert.equal(bell.node.children[0].byClass('notif-count')[0].textContent, '1');
+  assert.equal(refreshes.length, 0);
+  patch.resolve({}); await clicking;
+  assert.equal(refreshes.length, 1);
+});
+
+test('if marking read fails the server count is asked for again', async () => {
+  const { bell, panel, visited, refreshes } = bellSetup((path, options) => {
+    if (options?.method === 'PATCH') throw new Error('offline');
+    return NOTES.map(note => ({ ...note }));
+  });
+  bell.setCount(1);
+  await bell.open(); await flush();
+  await panel.byClass('notif-item')[0].fire('click');
+  assert.deepEqual(visited, ['#/orders/12']);
+  assert.equal(refreshes.length, 1);
+});
+
+test('a list reopened while a notification is being marked read shows it read', async () => {
+  const patch = deferred();
+  const { bell, panel } = bellSetup((path, options) => options?.method === 'PATCH' ? patch.promise
+    : NOTES.map(note => ({ ...note })));
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const clicking = panel.byClass('notif-item')[0].fire('click'); await flush();
+  // The server has not applied the PATCH yet, so this list still calls it unread
+  await bell.open(); await flush();
+  assert.equal(panel.byClass('unread').length, 0);
+  patch.resolve({}); await clicking;
+  assert.equal(panel.byClass('unread').length, 0);
+});
+
+test('if marking read fails while the bell is open again, the list is fetched again', async () => {
+  const patch = deferred();
+  const { bell, panel, calls } = bellSetup((path, options) => options?.method === 'PATCH' ? patch.promise
+    : NOTES.map(note => ({ ...note })));
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const clicking = panel.byClass('notif-item')[0].fire('click'); await flush();
+  await bell.open(); await flush();
+  patch.reject(new Error('offline')); await clicking; await flush();
+  assert.deepEqual(calls.map(call => call.options?.method ?? 'GET'), ['GET', 'PATCH', 'GET', 'GET']);
+  assert.equal(panel.byClass('unread').length, 1);
+});
+
+test('a mark read that finishes after the account changed leaves the new account alone', async () => {
+  const patch = deferred();
+  const { bell, panel, visited, refreshes, setUser } = bellSetup((path, options) => options?.method === 'PATCH'
+    ? patch.promise : NOTES.map(note => ({ ...note })));
+  bell.setCount(1);
+  await bell.open(); await flush();
+  const clicking = panel.byClass('notif-item')[0].fire('click'); await flush();
+  assert.deepEqual(visited, ['#/orders/12']);
+  setUser({ id: 1, role: 'customer' });
+  bell.reset();
+  bell.setCount(4);
+  patch.resolve({}); await clicking;
+  assert.equal(refreshes.length, 0);
+  assert.equal(bell.node.children[0].byClass('notif-count')[0].textContent, '4');
 });

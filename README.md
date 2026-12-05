@@ -597,8 +597,10 @@ notification, so Docker volumes from before this feature work without a reset. N
 
 **Frontend.** Signed-in accounts see a bell in the header (`frontend/notifications.mjs`). Its badge polls
 `GET /notifications/unread-count` every 20 seconds, skips requests while the tab is hidden, backs off after errors and
-stops on sign-out; it also refreshes after each page change. Opening the bell lists the newest notifications; clicking
-one marks it read and opens the order (drivers: **My deliveries**); **Mark all read** clears the badge.
+stops on sign-out; it also refreshes after each page change. Only the newest count request's answer is shown, and a
+request with no answer after 15 seconds is abandoned so polling carries on. Opening the bell lists the newest
+notifications; clicking one opens the order (drivers: **My deliveries**) at once and marks it read meanwhile; **Mark all
+read** clears the badge, and waits while the list is still loading so an older list cannot bring unread rows back.
 
 ## Business Rules
 
@@ -846,7 +848,7 @@ node --test tests/frontend/*.test.mjs
 | `tests/test_workflow.py` | Five-file data consistency, the seeded checkout demo, and a new customer's registration → login → browsing → cart → checkout → order retrieval. |
 | `tests/test_integration.py` | Restaurant/menu integration, error handling, API documentation, and real `uvicorn` restart tests, including a registered customer, filled cart and saved order across two restarts with the same `DATA_DIR`. |
 | `tests/frontend/api.test.mjs` | Registration/sign-in, bearer headers, API errors, session restore/isolation, stale responses and profile updates. Report calls (8.4): the three `/reports` paths with the bearer token, money kept as the API's string, empty lists, a role `403` that keeps the session, a `401` that signs out, and a report discarded after sign-out. |
-| `tests/frontend/notifications.test.mjs` | Notification calls, badge text, links per role, the unread-count poller (interval, sign-out, stale account, backoff, hidden tab) and the bell (list, plain-text messages, mark read and navigate, mark all read, retry, account change). |
+| `tests/frontend/notifications.test.mjs` | Notification calls, badge text, links per role, the unread-count poller (interval, sign-out, stale account, out-of-order answers, timeout, backoff and recovery, hidden tab) and the bell (list, plain-text messages, open at once while marking read, mark all read and its ordering with list loads, retry, account change). |
 | `tests/frontend/shopping.test.mjs` | Cart edits/removal/clear, invalid quantity, checkout retry, saved-order rendering, stale responses and API-supplied totals. 6.5: status pills in order history and detail; the Cancel button only while `placed`, posting to `/orders/{id}/cancel` and rendering the returned order; a refused cancel shows the API message and reloads the order, dropping the button once it moved on; the order queue is managers-only with no request otherwise, offers only the allowed moves per status, sends `PATCH /orders/{id}/status` or the cancel call and reloads, filters by status, and shows a `409`. |
 | `tests/frontend/roles.test.mjs` | 9.8: the role names match the API's, `hasRole` with several roles and when signed out, `isManager`, and `canViewReports` for each role. |
 | `tests/frontend/orders.test.mjs` | 6.5: status labels in lifecycle order, the next manager step for each status, which roles and statuses get a Cancel button, `canManageOrders` per role, and the paths, methods and bodies of the three order-management calls. |
